@@ -1,7 +1,8 @@
-const CACHE = 'billeasy-v11';
+const CACHE = 'billeasy-v12';
 const FILES = ['./', './index.html', './qrcode.js', './xlsx.full.min.js', './manifest.json', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)));
+  /* the PDF reader files are kept too, but the app still installs if they are missing */
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES).then(() => Promise.all(['./pdf.min.js', './pdf.worker.min.js'].map(f => c.add(f).catch(() => {}))))));
   self.skipWaiting();
 });
 self.addEventListener('activate', e => e.waitUntil(
@@ -10,5 +11,5 @@ self.addEventListener('activate', e => e.waitUntil(
 ));
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
-  e.respondWith(fetch(e.request).catch(() => caches.match(e.request)));
+  e.respondWith(fetch(e.request).catch(() => caches.match(e.request, { ignoreSearch:true })));
 });

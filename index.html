@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#1f5fbf">
 <link rel="icon" href="icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://cdnjs.cloudflare.com; worker-src 'self' blob: https://cdnjs.cloudflare.com; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <script src="qrcode.js"></script>
 <script src="xlsx.full.min.js"></script>
@@ -1077,11 +1077,13 @@ const MI = {
   smrep:['🧑‍💼', 'सेल्समैन / एजेंट', 'Salesman / Agent'], intr:['📈', 'बाक़ी पर ब्याज', 'Interest on Dues'], recur:['🔁', 'हर महीने वाले बिल', 'Monthly Bills'],
   barcode:['🏷️', 'बारकोड लेबल', 'Barcode Labels'], bom:['🏭', 'उत्पादन (BOM)', 'Production (BOM)'], ccb:['🎯', 'Cost Centre / बजट', 'Cost Centre / Budget'],
   pcount:['🔍', 'स्टॉक गिनती मिलान', 'Physical Stock Check'], fx:['💱', 'दूसरी करेंसी', 'Other Currencies'],
-  data:['🗂️', 'बैकअप और Excel', 'Backup & Excel'], help:['❓', 'मदद', 'Help'], videos:['🎬', 'वीडियो', 'Videos']
+  data:['🗂️', 'बैकअप और Excel', 'Backup & Excel'], help:['❓', 'मदद', 'Help'], videos:['🎬', 'वीडियो', 'Videos'],
+  '@pdfimport':['📄', 'PDF से बिल भरें', 'Import bills from PDF'],
+  '@pdferrors':['⚠️', 'PDF इम्पोर्ट एरर', 'PDF Import Errors']
 };
 const MENU = [
   { id:'fav', ic:'⭐', hi:'पसंदीदा', en:'Favourites', c:'#f59e0b', c2:'#d97706' },
-  { id:'entry', ic:'🧾', hi:'एंट्री', en:'Entries', c:'#16a34a', c2:'#15803d', items:['new','pos','purch','rcpt','pay','contra','jv','cn','dn','qt','sadj','trf','recur','bom','pcount'] },
+  { id:'entry', ic:'🧾', hi:'एंट्री', en:'Entries', c:'#16a34a', c2:'#15803d', items:['new','pos','purch','rcpt','pay','contra','jv','cn','dn','qt','sadj','trf','recur','bom','pcount','@pdfimport'] },
   { id:'master', ic:'📚', hi:'मास्टर', en:'Masters', c:'#9333ea', c2:'#7e22ce', items:['cust','items','gd','acc','smrep','ccb'] },
   { id:'rep', ic:'📊', hi:'रिपोर्ट', en:'Reports', c:'#2563eb', c2:'#1d4ed8', items:['daybook','list','cash','bank','ledger','aled','outs','stocksum','ana','cflow','gstr','tb','pl','bs','intr'] },
   { id:'print', ic:'🖨️', hi:'प्रिंट-शेयर', en:'Print & Share', c:'#e11d48', c2:'#be123c', items:['share','@design','barcode'] },
@@ -1129,6 +1131,8 @@ function markMenu(x, tip){
   else if(k === '@pin') openSet('sec');
   else if(k === '@newyear') openNewYear();
   else if(k === '@warn') openSet('warn');
+  else if(k === '@pdfimport') openPdfImport();
+  else if(k === '@pdferrors') openPdfErrors();
 }
 function openSet(sec){ SET_OPEN.add(sec); showTab('settings'); renderSettings(); renderDesignPreview(); setTimeout(() => { const e = document.getElementById('ss_' + sec); if(e) e.scrollIntoView({ behavior:'smooth', block:'start' }); }, 80); }
 function openFavWin(){
@@ -1344,6 +1348,15 @@ function switchCompany(id){
 }
 function setLang(l){ db.settings.lang = l; save(); applyLang(); showTab(tab); }
 let NAV = [], navBack = false;
+/* sessionStorage survives a refresh but not closing the app, so only a refresh comes back to the same screen */
+let RESTORE_TAB = '';
+try{ const s = JSON.parse(sessionStorage.getItem('be_tab') || 'null'); if(s && s.co === CO && document.getElementById(s.tab + 'View')) RESTORE_TAB = s.tab; }catch(e){}
+const WAS_REFRESH = !!RESTORE_TAB;
+function restoreTab(){
+  const x = RESTORE_TAB; RESTORE_TAB = '';
+  if(!x || x === 'home') return showTab('home');
+  try{ showTab(x); }catch(e){ console.error('restore screen:', e); showTab('home'); }
+}
 function showTab(x, fromHistory){
   if(typeof tab !== 'undefined' && tab !== x && !navBack){ NAV.push(tab); if(NAV.length > 40) NAV.shift(); }
   navBack = false;
@@ -1353,6 +1366,7 @@ function showTab(x, fromHistory){
   tab = x;
   /* phone back button returns to the previous screen instead of closing the app (and losing a half-made bill) */
   if(changed && !fromHistory){ try{ history.pushState({ tab:x }, ''); }catch(e){} }
+  if(!RESTORE_TAB){ try{ sessionStorage.setItem('be_tab', JSON.stringify({ co:CO, tab:x })); }catch(e){} }
   if(x === 'videos' && !SHOW_VIDEOS) x = tab = 'new';
   ['new','list','items','purch','ledger','rcpt','cash','cn','dn','cust','qt','pay','contra','sadj','daybook','bank','outs','stocksum','tb','bs','pl','acc','jv','share','data','help','gd','trf','home','aled','cflow','ana','pos','audit','users','gstr','settings','videos','smrep','intr','recur','barcode','bom','ccb','pcount','fx'].forEach(k => {
     const v = document.getElementById(k+'View');
@@ -2000,6 +2014,815 @@ function delInv(no){
   const inv = db.invoices.find(i=>i.no===no);
   if(inv) inv.lines.forEach(l => { const it = l.iid && itemById(l.iid); if(it) it.stock = (Number(it.stock)||0) + outQ(l); });
   db.invoices = db.invoices.filter(i=>i.no!==no); db.recur = (db.recur || []).filter(r => r.no !== no); save(); renderBillRows();
+}
+
+/* ---------- PDF Import: auto-read bills from any accounting PDF ---------- */
+function pdfTypeChanged(){
+  const v = (document.getElementById('pdfEntryType')||{}).value;
+  const opts = document.getElementById('pdfBillOpts');
+  if(opts) opts.style.display = v === 'bank' ? 'none' : '';
+}
+/* ---- Bank Statement PDF parser ---- */
+function pdfBankNum(s){
+  let t = String(s).trim(), neg = false, typ = '';
+  const m = t.match(/\(?\s*(cr|dr)\.?\s*\)?$/i);
+  if(m){ typ = m[1].toLowerCase()==='cr' ? 'Cr' : 'Dr'; t = t.slice(0, m.index).trim(); }
+  t = t.replace(/^(₹|rs\.?|inr)\s*/i,'').replace(/\s/g,'');
+  if(/^\(.*\)$/.test(t)){ neg = true; t = t.slice(1,-1); }
+  if(t.startsWith('-')){ neg = true; t = t.slice(1); }
+  t = t.replace(/,/g,'');
+  if(!/^\d*\.?\d+$/.test(t)) return null;
+  const v = parseFloat(t);
+  return { v: neg ? -v : v, typ };
+}
+function pdfParseBankStatement(pages){
+  const DATE_RE = /^\d{1,2}[\/\-.](\d{1,2}|[a-z]{3})[\/\-.]\d{2,4}$/i;
+  const MON = {jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12};
+  const toDate = s => {
+    const m = s.match(/^(\d{1,2})[\/\-.]([a-z]{3})[\/\-.](\d{2,4})$/i);
+    if(m && MON[m[2].toLowerCase()]) return pdfParseDate(m[1]+'/'+MON[m[2].toLowerCase()]+'/'+m[3]);
+    return pdfParseDate(s);
+  };
+  const SKIP_RE = /(opening\s*balance|closing\s*balance|brought\s*forward|carried\s*forward|b\/f|c\/f|grand\s*total|^total|transaction\s*total)/i;
+  let bankName = '', acNo = '', opening = null, colX = null;
+  const txns = [];
+  for(const items of pages){
+    const lines = pdfTextLines(items);
+    for(const ln of lines){
+      if(!bankName){
+        const bm = ln.text.match(/(state bank of india|axis bank|hdfc bank|icici bank|kotak mahindra bank|punjab national bank|bank of baroda|bank of india|bank of maharashtra|canara bank|union bank of india|idbi bank|yes bank|indusind bank|federal bank|bandhan bank|indian overseas bank|central bank of india|indian bank|uco bank|au small finance bank|rbl bank|\bsbi\b|\bhdfc\b|\bicici\b|\baxis\b|\bkotak\b|\bpnb\b|\bidbi\b)/i);
+        if(bm) bankName = bm[1].replace(/\b\w/g, c => c.toUpperCase());
+      }
+      if(!acNo){
+        const am = ln.text.match(/(?:a\/c|account)\s*(?:no|number)?\.?\s*:?\s*([X\d]{6,20})/i);
+        if(am) acNo = am[1];
+      }
+      if(opening === null && /opening\s*balance/i.test(ln.text)){
+        const nums = ln.items.map(i => pdfBankNum(i.str.replace(/^.*?(inr|:)\s*/i,''))).filter(Boolean);
+        if(nums.length) opening = nums[nums.length-1].typ==='Dr' ? -Math.abs(nums[nums.length-1].v) : nums[nums.length-1].v;
+      }
+    }
+    let hIdx = -1;
+    for(let li = 0; li < lines.length; li++){
+      const cx = { date:-1, narr:-1, debit:-1, credit:-1, amt:-1, typ:-1, bal:-1, chq:-1, other:[] };
+      for(const it of lines[li].items){
+        const w = it.str.toLowerCase().replace(/[^a-z\/ ]/g,'').trim();
+        if(!w) continue;
+        if(/balance/.test(w)){ if(cx.bal<0) cx.bal = it.x; }
+        else if(/debit\s*\/\s*credit|dr\s*\/\s*cr|^type$|^cr\s*\/\s*dr/.test(w)){ if(cx.typ<0) cx.typ = it.x; }
+        else if(/withdraw|debit|^dr$/.test(w)){ if(cx.debit<0) cx.debit = it.x; }
+        else if(/deposit|credit|^cr$/.test(w)){ if(cx.credit<0) cx.credit = it.x; }
+        else if(/amount/.test(w)){ if(cx.amt<0) cx.amt = it.x; }
+        else if(/particular|narration|description|remark|details|narrative/.test(w)){ if(cx.narr<0) cx.narr = it.x; }
+        else if(/date|^tran|^txn|transaction|^post/.test(w)){ if(cx.date<0) cx.date = it.x; }
+        else if(/chq|cheque|ref/.test(w)){ if(cx.chq<0) cx.chq = it.x; }
+        else cx.other.push(it.x);
+      }
+      const hasAmt = cx.debit>=0 || cx.credit>=0 || cx.amt>=0;
+      if(cx.date>=0 && hasAmt && (cx.bal>=0 || cx.narr>=0)){ colX = cx; hIdx = li; break; }
+    }
+    if(!colX) continue;
+    const numCols = [['debit',colX.debit],['credit',colX.credit],['amt',colX.amt],['bal',colX.bal]].filter(c=>c[1]>=0);
+    const allCols = numCols.concat([['typ',colX.typ],['narr',colX.narr],['date',colX.date],['chq',colX.chq]].filter(c=>c[1]>=0), colX.other.map(x=>['other',x])).sort((a,b)=>a[1]-b[1]);
+    const firstNum = Math.min(...numCols.map(c=>c[1]));
+    const fi = allCols.findIndex(c => c[1] === firstNum);
+    const numLeft = fi > 0 ? allCols[fi-1][1] + 0.5*(firstNum - allCols[fi-1][1]) : firstNum - 60;
+    const colOf = x => {
+      for(let i=0;i<allCols.length-1;i++){
+        if(x < allCols[i][1] + 0.65*(allCols[i+1][1]-allCols[i][1])) return allCols[i][0];
+      }
+      return allCols[allCols.length-1][0];
+    };
+    const numSorted = numCols.slice().sort((a,b)=>a[1]-b[1]);
+    const lastNum = numSorted[numSorted.length-1][1];
+    const afterLast = allCols.find(c => c[1] > lastNum);
+    const numMax = afterLast ? lastNum + 0.65*(afterLast[1]-lastNum) : Infinity;
+    const numColOf = x => {
+      if(x >= numMax) return '';
+      for(let i=0;i<numSorted.length-1;i++){
+        if(x < numSorted[i][1] + 0.65*(numSorted[i+1][1]-numSorted[i][1])) return numSorted[i][0];
+      }
+      return numSorted[numSorted.length-1][0];
+    };
+    const pageTx = [], extra = [];
+    for(let li = hIdx+1; li < lines.length; li++){
+      const ln = lines[li];
+      if(/^(page|\*|this is|computer generated|legend|note)/i.test(ln.text)) continue;
+      const rec = { y:ln.y, date:'', narr:[], debit:0, credit:0, amt:0, typ:'', bal:null, balTyp:'' };
+      for(const it of ln.items){
+        const sv = it.str.trim(); if(!sv) continue;
+        if(DATE_RE.test(sv) && colOf(it.x) === 'date'){ if(!rec.date) rec.date = toDate(sv); continue; }
+        if(/^(cr|dr)\.?$/i.test(sv) && it.x >= numLeft){ rec.typ = sv[0].toLowerCase()==='c' ? 'Cr' : 'Dr'; continue; }
+        const n = it.x >= numLeft ? pdfBankNum(sv) : null;
+        if(n){
+          const c = numColOf(it.x);
+          if(c==='bal'){ rec.bal = n.v; rec.balTyp = n.typ; }
+          else if(c==='debit') rec.debit = Math.abs(n.v);
+          else if(c==='credit') rec.credit = Math.abs(n.v);
+          else if(c==='amt'){ rec.amt = Math.abs(n.v); if(n.typ) rec.typ = n.typ; }
+          continue;
+        }
+        const c = colOf(it.x);
+        if(c==='narr' || (it.x < numLeft && c!=='date' && c!=='other' && !/^\d+$/.test(sv))) rec.narr.push(sv);
+      }
+      const isTx = (rec.debit || rec.credit || rec.amt) && !SKIP_RE.test(ln.text);
+      if(isTx) pageTx.push(rec);
+      else if(!SKIP_RE.test(ln.text)) extra.push(rec);
+    }
+    for(const ex of extra){
+      let best = null, bd = 16;
+      for(const t of pageTx){ const d = Math.abs(t.y - ex.y); if(d < bd){ bd = d; best = t; } }
+      if(!best) continue;
+      if(!best.date && ex.date) best.date = ex.date;
+      if(ex.narr.length){ if(ex.y > best.y) best.narr.unshift(...ex.narr); else best.narr.push(...ex.narr); }
+    }
+    txns.push(...pageTx);
+  }
+  const rows = [];
+  let prev = opening, lastDate = '';
+  for(const t of txns){
+    let bal = t.bal;
+    if(bal !== null && t.balTyp === 'Dr') bal = -Math.abs(bal);
+    let debit = t.debit, credit = t.credit;
+    if(t.amt && !debit && !credit){
+      if(t.typ === 'Dr') debit = t.amt;
+      else if(t.typ === 'Cr') credit = t.amt;
+      else if(prev !== null && bal !== null) (bal > prev ? (credit = t.amt) : (debit = t.amt));
+      else debit = t.amt;
+    }
+    if(prev !== null && bal !== null && Math.abs(Math.abs(bal - prev) - (debit || credit)) < 0.02 && (debit ^ credit)){
+      const up = bal > prev;
+      if(up && debit){ credit = debit; debit = 0; }
+      else if(!up && credit){ debit = credit; credit = 0; }
+    }
+    const date = t.date || lastDate;
+    if(!date) continue;
+    lastDate = date;
+    rows.push({ date, narr:t.narr.join(' ').replace(/\s+/g,' ').trim(), debit, credit, balance: bal === null ? 0 : bal, balType: t.balTyp });
+    if(bal !== null) prev = bal;
+  }
+  const name = (bankName || '') + (acNo ? ' - ' + acNo.slice(-4) : '');
+  return { rows, bankName: name.trim(), opening };
+}
+function pdfBuildBankEntries(parsed){
+  const { rows, bankName } = parsed;
+  let bankAcc = db.accounts.find(a => a.group === 'Bank Accounts' && bankName && a.name.toLowerCase() === bankName.toLowerCase());
+  if(!bankAcc && !bankName && db.accounts.filter(a => a.group === 'Bank Accounts').length === 1){
+    bankAcc = db.accounts.find(a => a.group === 'Bank Accounts');
+  }
+  if(!bankAcc){
+    const name = bankName || L('बैंक खाता','Bank Account');
+    bankAcc = { id:'A'+Date.now(), name, group:'Bank Accounts' };
+    db.accounts.push(bankAcc);
+  }
+  const bankKey = 'a:' + bankAcc.id;
+  let suspAcc = db.accounts.find(a => a.group === 'Suspense Account');
+  if(!suspAcc){
+    suspAcc = { id:'A'+(Date.now()+1), name:L('सस्पेंस','Suspense'), group:'Suspense Account' };
+    db.accounts.push(suspAcc);
+  }
+  const suspKey = 'a:' + suspAcc.id;
+  const entries = [];
+  for(const r of rows){
+    if(r.debit > 0){
+      entries.push({ id:'J'+Date.now()+Math.random().toString(36).slice(2,6), date:r.date, dr:suspKey, cr:bankKey, amt:r.debit, note:r.narr, kind:'bk' });
+    }
+    if(r.credit > 0){
+      entries.push({ id:'J'+Date.now()+Math.random().toString(36).slice(2,6), date:r.date, dr:bankKey, cr:suspKey, amt:r.credit, note:r.narr, kind:'bk' });
+    }
+  }
+  return { entries, bankAcc, suspAcc };
+}
+let _pdfjsLib = null;
+async function loadPdfJs(){
+  if(_pdfjsLib) return _pdfjsLib;
+  const st = document.getElementById('pdfStatus');
+  if(st) st.textContent = L('pdf.js लोड हो रहा है…', 'Loading pdf.js…');
+  const m = await import('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.4.168/pdf.min.mjs');
+  _pdfjsLib = m.default || m;
+  _pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.4.168/pdf.worker.min.mjs';
+  return _pdfjsLib;
+}
+function pdfTruncHsn(raw){
+  const h = String(raw||'').replace(/\s/g,'');
+  if(!h || !/^\d{4,}/.test(h)) return h;
+  const digits = (db.settings.hsnDigits === 6) ? 6 : 4;
+  return h.slice(0, digits);
+}
+function pdfMatchItem(name, hsn, gst){
+  const nh = pdfTruncHsn(hsn), nl = (name||'').trim().toLowerCase();
+  for(const it of db.items){
+    if(nh && it.hsn === nh) return it;
+    if(nl && it.name.toLowerCase() === nl) return it;
+  }
+  return null;
+}
+function pdfAutoItem(raw, gst){
+  const hsn = pdfTruncHsn(raw.hsn);
+  const existing = pdfMatchItem(raw.name, raw.hsn, gst);
+  if(existing) return existing.id;
+  const it = { id:'I'+randHex(), name:(raw.name||hsn||L('अज्ञात','Unknown')).slice(0,200), photo:'', hsn:hsn,
+    gst:gst||0, unit:raw.unit||'pcs', sale:raw.rate||0, buy:0, stock:0, bc:'', minQty:0, stockDate:'' };
+  db.items.push(it);
+  return it.id;
+}
+function pdfFindCustomer(name, gstin, addr){
+  const nl = (name||'').trim().toLowerCase();
+  if(gstin){ const c = db.customers.find(c => c.gstin === gstin); if(c) return c; }
+  if(nl){ const c = db.customers.find(c => c.name.toLowerCase() === nl); if(c) return c; }
+  return null;
+}
+function openPdfImport(){
+  openWin(`<h3>📄 ${L('PDF से बिल भरें', 'Import bills from PDF')}</h3>
+    <p style="font-size:13px;color:#666;margin:4px 0 10px">${L('किसी भी सॉफ़्टवेयर (Busy, Tally, Marg आदि) की PDF चुनें — बिल अपने-आप पढ़े जाएँगे', 'Choose a PDF from any software — bills will be auto-read')}</p>
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <div><label><b>${L('ये किस तरह का डेटा है?', 'What type of data?')}</b></label>
+        <select id="pdfEntryType" style="width:100%;margin-top:4px" onchange="pdfTypeChanged()">
+          <option value="sale">🧾 ${L('सेल / बिक्री', 'Sale')}</option>
+          <option value="purch">🛒 ${L('ख़रीद / परचेज़', 'Purchase')}</option>
+          <option value="bank">🏦 ${L('बैंक स्टेटमेंट', 'Bank Statement')}</option>
+          <option value="rcpt">💰 ${L('रसीद', 'Receipt')}</option>
+          <option value="pay">💸 ${L('पेमेंट', 'Payment')}</option>
+          <option value="cn">📝 ${L('क्रेडिट नोट', 'Credit Note')}</option>
+          <option value="dn">📝 ${L('डेबिट नोट', 'Debit Note')}</option>
+        </select></div>
+      <div id="pdfBillOpts">
+        <div><label><b>${L('कैसे भरना है?', 'How to fill?')}</b></label>
+          <select id="pdfFillMode" style="width:100%;margin-top:4px">
+            <option value="gst">${L('GST% के हिसाब से (5%→एक लाइन, 18%→एक लाइन)', 'Group by GST% (5%→one line, 18%→one line)')}</option>
+            <option value="item">${L('हर आइटम अलग लाइन', 'Each item as separate line')}</option>
+            <option value="hsn">${L('HSN कोड के हिसाब से', 'Group by HSN code')}</option>
+          </select></div>
+        <div class="grid2">
+          <div><label>${L('मात्रा जैसे 21+4', 'Qty like 21+4')}</label>
+            <select id="pdfQtyMode" style="width:100%">
+              <option value="split">${L('अलग रखें (21 qty + 4 ऑफ़र)', 'Split (21 qty + 4 offer)')}</option>
+              <option value="combine">${L('जोड़ दें (25 qty)', 'Combine (25 qty)')}</option>
+            </select></div>
+          <div><label style="font-size:13px"><input type="checkbox" id="pdfPlaceholders"> ${L('ख़ाली नंबर भी बनाएँ', 'Create placeholders')}</label></div>
+        </div>
+      </div>
+    </div>
+    <div style="margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <label style="cursor:pointer;background:#7c3aed;color:#fff;border-radius:8px;padding:10px 16px;font-size:15px;display:inline-block">📂 ${L('PDF चुनें', 'Choose PDF')}
+        <input type="file" id="pdfFileInput" accept=".pdf" onchange="handlePdfFile(this)" style="display:none">
+      </label>
+      <span style="font-size:12px;color:#888">HSN: ${db.settings.hsnDigits===6?'6':'4'} ${L('अंक','digits')}</span>
+    </div>
+    <div id="pdfStatus" style="margin-top:10px"></div>
+    <div id="pdfInfo" style="margin-top:8px"></div>
+    <div id="pdfPreview" style="margin-top:10px;max-height:55vh;overflow:auto"></div>`);
+}
+async function handlePdfFile(inp){
+  const file = inp.files[0]; if(!file) return;
+  const st = document.getElementById('pdfStatus');
+  st.innerHTML = '<span style="color:#1f5fbf">⏳ ' + L('PDF पढ़ रहे हैं…', 'Reading PDF…') + ' <b>' + esc(file.name) + '</b> (' + (file.size/1024/1024).toFixed(1) + ' MB)</span>';
+  try {
+    const lib = await loadPdfJs();
+    const data = new Uint8Array(await file.arrayBuffer());
+    const doc = await lib.getDocument({ data }).promise;
+    st.innerHTML = '📖 ' + doc.numPages + ' ' + L('पेज मिले, पार्स हो रहे हैं…', 'pages found, parsing…');
+    const pages = [];
+    for(let i = 1; i <= doc.numPages; i++){
+      const pg = await doc.getPage(i);
+      const content = await pg.getTextContent();
+      pages.push(content.items);
+      if(i % 100 === 0) st.innerHTML = '📖 ' + L('पेज', 'Page') + ' ' + i + '/' + doc.numPages + '…';
+    }
+    const entryType = (document.getElementById('pdfEntryType')||{}).value || 'sale';
+    if(entryType === 'bank'){
+      const bankParsed = pdfParseBankStatement(pages);
+      const { entries, bankAcc, suspAcc } = pdfBuildBankEntries(bankParsed);
+      st.innerHTML = '✅ <b>' + entries.length + '</b> ' + L('एंट्री मिलीं', 'entries found');
+      const infoEl = document.getElementById('pdfInfo');
+      if(infoEl){
+        const debits = entries.filter(e => e.cr === 'a:'+bankAcc.id);
+        const credits = entries.filter(e => e.dr === 'a:'+bankAcc.id);
+        const totalDr = debits.reduce((s,e) => s+e.amt, 0);
+        const totalCr = credits.reduce((s,e) => s+e.amt, 0);
+        infoEl.innerHTML = `<div style="background:#f0f4ff;border-radius:8px;padding:10px 14px;font-size:13px">
+          <b>🏦 ${L('बैंक स्टेटमेंट जानकारी','Bank Statement Info')}</b><br>
+          📄 ${L('पेज','Pages')}: <b>${doc.numPages}</b> · ${L('एंट्री','Entries')}: <b>${entries.length}</b><br>
+          🏦 ${L('खाता','Account')}: <b>${esc(bankAcc.name)}</b><br>
+          ⬇️ ${L('जमा (Deposit)','Deposits')}: <b>${credits.length}</b> = ₹${money(totalCr)} · ⬆️ ${L('निकासी (Withdrawal)','Withdrawals')}: <b>${debits.length}</b> = ₹${money(totalDr)}
+        </div>`;
+      }
+      window._pdfBankEntries = entries;
+      window._pdfBankAcc = bankAcc;
+      const prev = document.getElementById('pdfPreview');
+      if(prev){
+        prev.innerHTML = `<table style="font-size:12px;width:100%"><tr><th>${L('तारीख','Date')}</th><th>${L('विवरण','Narration')}</th><th style="color:#dc2626">${L('निकासी','Withdrawal')}</th><th style="color:#16a34a">${L('जमा','Deposit')}</th></tr>
+          ${entries.slice(0,100).map(e => {
+            const isW = e.cr === 'a:'+bankAcc.id;
+            return `<tr><td>${fmtDate(e.date)}</td><td>${esc(e.note||'')}</td><td style="color:#dc2626">${isW?money(e.amt):''}</td><td style="color:#16a34a">${!isW?money(e.amt):''}</td></tr>`;
+          }).join('')}
+          ${entries.length>100?`<tr><td colspan="4" style="text-align:center;color:#666">… +${entries.length-100} ${L('और','more')}</td></tr>`:''}
+        </table>
+        <div style="margin-top:10px;display:flex;gap:8px">
+          <button class="green" onclick="pdfSaveBankEntries()">💾 ${L('Journal में सेव करें','Save to Journals')}</button>
+        </div>`;
+      }
+    } else {
+    const fillMode = document.getElementById('pdfFillMode').value;
+    const qtyMode = document.getElementById('pdfQtyMode').value;
+    const withPH = document.getElementById('pdfPlaceholders').checked;
+    const parsed = pdfParseBills(pages);
+    const bills = pdfBuildInvoices(parsed, fillMode, qtyMode, withPH, entryType);
+    st.innerHTML = '✅ <b>' + bills.length + '</b> ' + L('बिल मिले', 'bills found');
+    const infoEl = document.getElementById('pdfInfo');
+    if(infoEl){
+      const nums = bills.map(b => { const m = b.no.match(/(\d+)\s*$/); return m ? Number(m[1]) : null; }).filter(n => n !== null).sort((a, b) => a - b);
+      let missing = [];
+      if(nums.length > 1){ const mn = nums[0], mx = nums[nums.length-1], set = new Set(nums); for(let i=mn;i<=mx;i++) if(!set.has(i)) missing.push(i); }
+      infoEl.innerHTML = `<div style="background:#f0f4ff;border-radius:8px;padding:10px 14px;font-size:13px">
+        <b>📊 ${L('जानकारी','Info')}</b><br>
+        📄 ${L('पेज','Pages')}: <b>${doc.numPages}</b> · 🧾 ${L('बिल','Bills')}: <b>${bills.length}</b>
+        ${missing.length ? `<br>⚠️ ${L('छूटे हुए','Missing')}: <b>${missing.length}</b> — <span style="color:#dc2626">${missing.length<=20?missing.join(', '):missing.slice(0,15).join(', ')+' … +'+(missing.length-15)+L(' और',' more')}</span>` : `<br>✅ ${L('कोई बिल नहीं छूटा','No bills missing')}`}
+      </div>`;
+    }
+    pdfRenderPreview(bills);
+    }
+  } catch(e){
+    st.innerHTML = '<span class="due">❌ ' + esc(e.message) + '</span>';
+    console.error('PDF import:', e);
+  }
+}
+/* text items → sorted lines */
+function pdfTextLines(items){
+  const tol = 3, lines = [];
+  for(const it of items){
+    if(!it.str || !it.str.trim()) continue;
+    const y = Math.round(it.transform[5]), x = Math.round(it.transform[4]);
+    let ln = lines.find(l => Math.abs(l.y - y) <= tol);
+    if(!ln){ ln = { y, items:[] }; lines.push(ln); }
+    ln.items.push({ x, str:it.str, w:it.width||0 });
+  }
+  lines.sort((a,b) => b.y - a.y);
+  lines.forEach(l => l.items.sort((a,b) => a.x - b.x));
+  return lines.map(l => ({ y:l.y, text:l.items.map(i=>i.str).join(' ').trim(), items:l.items }));
+}
+function pdfParseDate(s){
+  const m = s.match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})/);
+  if(!m) return new Date().toISOString().slice(0,10);
+  let [_,d,mo,y] = m;
+  if(y.length === 2) y = (parseInt(y) > 50 ? '19' : '20') + y;
+  return y + '-' + mo.padStart(2,'0') + '-' + d.padStart(2,'0');
+}
+function pdfParseQty(raw, mode){
+  const s = String(raw).replace(/,/g,'').trim();
+  const m = s.match(/^(\d+(?:\.\d+)?)\s*\+\s*(\d+(?:\.\d+)?)$/);
+  if(!m) return { q:parseFloat(s)||0, fq:0 };
+  const a = parseFloat(m[1]), b = parseFloat(m[2]);
+  return mode === 'combine' ? { q:a+b, fq:0 } : { q:a, fq:b };
+}
+/* detect column positions from header line */
+function pdfMapCols(hdrLine){
+  const cols = {}, kw = {
+    sr:['sr','sl','sno','s.no','#'],
+    cgstamt:['cgstamt','cgstamount','cgstrs'], sgstamt:['sgstamt','sgstamount','sgstrs'], igstamt:['igstamt','igstamount','igstrs'],
+    taxamt:['taxamt','taxamount','gstamt','gstamount'],
+    cgst:['cgst','cgst%'], sgst:['sgst','sgst%'], igst:['igst','igst%'],
+    taxable:['taxable','taxablevalue','taxableamt'], mrp:['mrp','m.r.p'],
+    name:['description','particulars','item','product','name','goods'],
+    qty:['qty','quantity','pcs','qnty'], unit:['unit','uom'],
+    gst:['gst%','tax%','rate%'], rate:['rate','price'],
+    amount:['amount','amt','value','netamount','netamt','net'], total:['total','nettotal','grandtotal'],
+    hsn:['hsn','sac','hsncode','hsn/sac'],
+    disc:['disc','discount','dis','dis%']
+  };
+  for(const it of hdrLine.items){
+    const raw = it.str.toLowerCase().replace(/[\s.]/g,'');
+    const w = raw.replace(/[^a-z0-9%#/]/g,'');
+    for(const [col, keys] of Object.entries(kw)){
+      if(keys.some(k => w === k || w.includes(k))){
+        if(!cols[col]) cols[col] = { x:it.x, w:it.w };
+        break;
+      }
+    }
+    if(!cols.gst && /^gst$|^tax$/.test(w)){
+      const nextIt = hdrLine.items[hdrLine.items.indexOf(it)+1];
+      if(nextIt && /^%$/.test(nextIt.str.trim())) cols.gst = { x:it.x, w:it.w };
+      else if(!cols.taxamt) cols.taxamt = { x:it.x, w:it.w };
+    }
+  }
+  return cols;
+}
+/* parse one item row using column positions */
+function pdfParseRow(line, cols){
+  if(!line.items.length) return null;
+  const t = line.text;
+  if(/^\s*(gross|less|sgst|cgst|igst|total|totals|net|other|round|continued|page|sub\s*total|bill\s*disc|amt\s*in)\b/i.test(t)) return null;
+  const vals = {};
+  const parts = [];
+  for(const it of line.items){
+    const s = it.str;
+    if(/^\s*-?[\d,]+(\.\d+)?(\s+-?[\d,]+(\.\d+)?)+\s*$/.test(s) && it.w > 0){
+      const cw = it.w / s.length;
+      for(const mm of s.matchAll(/-?[\d,]+(\.\d+)?/g)) parts.push({ x: it.x + mm.index*cw, str: mm[0], w: mm[0].length*cw });
+    } else parts.push(it);
+  }
+  for(const it of parts){
+    let best = null, bd = 999;
+    for(const [col, pos] of Object.entries(cols)){
+      const d = Math.abs(it.x - pos.x);
+      if(d < bd){ bd = d; best = col; }
+    }
+    if(best && bd < 120) vals[best] = (vals[best] ? vals[best]+' ' : '') + it.str;
+  }
+  if(vals.hsn){
+    const keep = [], move = [];
+    for(const tk of vals.hsn.trim().split(/\s+/)){
+      if(/^\d{4,8}$/.test(tk)) keep.push(tk);
+      else if(/^[A-Za-z.\[\]]+$|^\d+(\.\d+)?%$/.test(tk)) move.push(tk);
+    }
+    vals.hsn = keep.join('');
+    if(move.length) vals.name = ((vals.name||'') + ' ' + move.join(' ')).trim();
+  }
+  if(vals.sr && /[A-Za-z]{2,}/.test(vals.sr)){
+    vals.name = (vals.sr.replace(/^\s*\d+\s*/,'') + ' ' + (vals.name||'')).trim();
+  }
+  let qtyStr = '', qtyUnit = '';
+  if(vals.qty){
+    const qs = vals.qty.replace(/\b[A-Za-z]{3}-\d{2,4}\b/g,' ').replace(/,/g,'');
+    const qm = [...qs.matchAll(/(-?\d+(?:\.\d+)?(?:\s*\+\s*\d+(?:\.\d+)?)?)\s*([A-Za-z][A-Za-z.]*)?/g)];
+    if(qm.length){ qtyStr = qm[0][1].replace(/\s/g,''); qtyUnit = (qm[0][2]||'').replace(/\.$/,''); }
+  }
+  const isNeg = qtyStr.startsWith('-') || /^\s*-/.test(vals.amount || vals.total || '');
+  qtyStr = qtyStr.replace(/^-/, '');
+  const nm = (vals.name||'').trim();
+  const pf = s => { const m = String(s||'').replace(/,/g,'').match(/-?\d*\.?\d+/); return m ? parseFloat(m[0])||0 : 0; };
+  if(!(parseFloat(qtyStr) > 0) && !(Math.abs(pf(vals.amount || vals.total)) > 0) && !(pf(vals.taxable) > 0)) return null;
+  if(isNeg){
+    const gross = Math.abs(pf(vals.amount || vals.total)) || Math.abs(pf(vals.taxable));
+    return { name:nm, hsn:(vals.hsn||'').trim(), unit:(vals.unit||qtyUnit||'pcs').trim().toLowerCase(), qty:qtyStr||'0', rate:pf(vals.rate), amount:gross, gst:0, disc:0, isReturn:true };
+  }
+  if(/^(gross|less|total|totals|net|sgst|cgst|igst|other|round|sub)\b/i.test(nm)) return null;
+  let gstPct = pf(vals.gst);
+  const cgstPct = pf(vals.cgst), sgstPct = pf(vals.sgst), igstPct = pf(vals.igst);
+  const cgstAmt = pf(vals.cgstamt), sgstAmt = pf(vals.sgstamt), igstAmt = pf(vals.igstamt);
+  const taxAmt = pf(vals.taxamt);
+  if(cgstPct > 0 && cgstPct <= 14) gstPct = cgstPct * 2;
+  else if(sgstPct > 0 && sgstPct <= 14) gstPct = sgstPct * 2;
+  else if(igstPct > 0 && igstPct <= 28) gstPct = igstPct;
+  let taxableVal = pf(vals.taxable);
+  const amountVal = pf(vals.amount || vals.total);
+  const lineTax = cgstAmt + sgstAmt + igstAmt;
+  if(!taxableVal && lineTax > 0 && amountVal > lineTax) taxableVal = Math.round((amountVal - lineTax)*100)/100;
+  let useAmount = taxableVal || amountVal;
+  if(gstPct > 28){
+    if(taxableVal > 0 && (cgstAmt + sgstAmt) > 0){
+      gstPct = Math.round((cgstAmt + sgstAmt) / taxableVal * 100 * 100) / 100;
+    } else if(taxableVal > 0 && taxAmt > 0){
+      gstPct = Math.round(taxAmt / taxableVal * 100 * 100) / 100;
+    } else if(taxableVal > 0 && amountVal > taxableVal){
+      gstPct = Math.round((amountVal - taxableVal) / taxableVal * 100 * 100) / 100;
+    } else {
+      gstPct = 0;
+    }
+  }
+  if(gstPct > 28) gstPct = 0;
+  const hasTaxAmt = [vals.cgstamt, vals.sgstamt, vals.igstamt].some(v => v !== undefined && /\d/.test(v));
+  if(hasTaxAmt && lineTax === 0 && amountVal > 0) gstPct = 0;
+  let disc = pf(vals.disc);
+  if(taxableVal > 0) { useAmount = taxableVal; disc = 0; }
+  return {
+    name: nm, hsn:(vals.hsn||'').trim(), unit:(vals.unit||qtyUnit||'pcs').trim().toLowerCase(),
+    qty: qtyStr || '0',
+    rate: pf(vals.rate || vals.mrp),
+    amount: useAmount,
+    gst: gstPct,
+    disc: disc
+  };
+}
+/* parse all pages into raw bill objects */
+function pdfParseBills(pages){
+  const bills = [];
+  let pending = null;
+  for(let pi = 0; pi < pages.length; pi++){
+    const lines = pdfTextLines(pages[pi]);
+    const full = lines.map(l=>l.text).join(' ');
+    const isCont = /continued\s*from|total\s*b\/f|totals?\s*b\/d/i.test(full);
+    const goesOn = /continued\s*on|totals?\s*c\/o/i.test(full);
+    if(isCont && pending){
+      const hIdx = pdfFindHeader(lines);
+      if(hIdx >= 0){
+        const cols = pdfMapCols(lines[hIdx]);
+        const extra = pdfExtractRows(lines, hIdx, cols, full, pending.inReturn);
+        pending.inReturn = extra.inReturn;
+        pending.rawItems.push(...extra.items);
+        if(extra.fromAdj) pending.returnAmt = extra.returnAmt;
+        else if(extra.returnAmt) pending.returnAmt = (pending.returnAmt||0) + extra.returnAmt;
+      }
+      const cn = pdfFindNetAmount(full);
+      if(cn) pending.pdfNet = cn;
+      const tb = pdfFindTaxBases(full);
+      if(tb) pending.taxBases = tb;
+      if(!goesOn){ bills.push(pending); pending = null; }
+      continue;
+    }
+    const bill = pdfParseOnePage(lines, full, pi+1);
+    if(!bill) continue;
+    if(goesOn) pending = bill;
+    else bills.push(bill);
+  }
+  if(pending) bills.push(pending);
+  return bills;
+}
+function pdfFindHeader(lines){
+  const hdr = /\b(sr|sl|description|particulars|qty|quantity|rate|amount|hsn|gst|taxable)\b/i;
+  for(let i = 0; i < lines.length; i++){
+    const ws = lines[i].text.toLowerCase().split(/\s+/);
+    if(ws.filter(w => hdr.test(w)).length >= 3) return i;
+  }
+  return -1;
+}
+function pdfExtractRows(lines, hIdx, cols, full, startInReturn){
+  const items = [], returnItems = [];
+  let returnAmt = 0, inReturn = !!startInReturn;
+  for(let i = hIdx+1; i < lines.length; i++){
+    if(/sale\s*return/i.test(lines[i].text)){ inReturn = true; continue; }
+    if(/^\s*(gross|net\s*amt|net\s*amount|grand\s*total)\b|\bgross\s*amount\b|party\s*pending|amount\s*in\s*words|^\s*rupees\b|^\s*sale\s*@|total\s*qty|no\.?\s*of\s*items/i.test(lines[i].text)) break;
+    const row = pdfParseRow(lines[i], cols);
+    if(row){ (inReturn || row.isReturn ? returnItems : items).push(row); }
+  }
+  const rm = full.match(/OTHER\s*ADJ\.?\s*[-:]?\s*(\d[\d,.]*)/i);
+  if(rm) returnAmt = parseFloat(rm[1].replace(/,/g,''))||0;
+  else if(returnItems.length) returnAmt = returnItems.reduce((a,r) => a + (r.amount||0), 0);
+  return { items, returnItems, returnAmt, inReturn, fromAdj: !!rm };
+}
+function pdfWordsToNum(s){
+  const U = {zero:0,one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19,twenty:20,thirty:30,forty:40,fourty:40,fifty:50,sixty:60,seventy:70,eighty:80,ninety:90};
+  const M = {hundred:100,thousand:1e3,lakh:1e5,lakhs:1e5,lac:1e5,lacs:1e5,crore:1e7,crores:1e7,million:1e6};
+  const [rs, ps] = s.toLowerCase().replace(/[^a-z\s]/g,' ').replace(/\b(and\s+)?(paisa|paise)\b/, ' | ').split('|');
+  const conv = t => { let total = 0, cur = 0, any = false;
+    for(const w of t.split(/\s+/)){
+      if(w in U){ cur += U[w]; any = true; }
+      else if(w === 'hundred'){ cur = (cur||1)*100; any = true; }
+      else if(w in M){ total += (cur||1)*M[w]; cur = 0; any = true; }
+    }
+    return any ? total + cur : null; };
+  const r = conv(rs||'');
+  if(r === null) return null;
+  const p = ps ? conv(ps) : 0;
+  return r + (p||0)/100;
+}
+function pdfFindTaxBases(full){
+  let m = full.match(/CGST\s*\(([^)]*)\)/i), mult = 2;
+  if(!m){ m = full.match(/IGST\s*\(([^)]*)\)/i); mult = 1; }
+  if(!m) return null;
+  const out = [];
+  for(const x of m[1].matchAll(/@\s*([\d.]+)\s*%\s*on\s*Rs\.?\s*([\d,]+(?:\.\d+)?)/gi))
+    out.push({ gst: Math.round(parseFloat(x[1])*mult*100)/100, base: parseFloat(x[2].replace(/,/g,'')) });
+  return out.length ? out : null;
+}
+function pdfFindNetAmount(full){
+  let m = full.match(/(?:net\s*amt|net\s*amount|net\s*payable|grand\s*total|invoice\s*total|bill\s*amount)\s*[:=]?\s*(?:₹|rs\.?|inr)?\s*([\d,]+\.\d{1,2})/i);
+  if(m) return parseFloat(m[1].replace(/,/g,''));
+  m = full.match(/(?:rupees|rs\.?|inr)\s+([a-z\s-]+?)\s+only/i);
+  if(m){ const v = pdfWordsToNum(m[1]); if(v) return v; }
+  return null;
+}
+function pdfParseOnePage(lines, full, pageNum){
+  const bill = { pageNum, rawItems:[], returnAmt:0, no:'', date:'', customer:'', gstin:'', payment:'CASH' };
+  let m;
+  if(m = full.match(/(?:Inv|Invoice|Bill|Memo|Voucher|V\.?ch|Receipt)[\s.]*(?:No|#|Number)?[\s.:=]*\/?([A-Z0-9]?[A-Z0-9\/-]*\d{3,})/i))
+    bill.no = m[1].replace(/^\//, '');
+  else if(m = full.match(/\b([A-Z]{2,5}\/\d{4,})\b/)) bill.no = m[1];
+  if(m = full.match(/(?:Date|Dt|Dated?)[\s.:=]*(\d{1,2}[\/\-.]?\d{1,2}[\/\-.]?\d{2,4})/i))
+    bill.date = pdfParseDate(m[1]);
+  else if(m = full.match(/(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4})/)) bill.date = pdfParseDate(m[1]);
+  if(m = full.match(/M\/s\.?\s+(.+?)(?:\s+\(|\s+GSTIN|\s+Ph|\s+Mob|\s+Add|\s+Place|\s+D[.]?[Ll]|\s*D\.?L\.?\s*No|\d{10})/i))
+    bill.customer = m[1].replace(/\s+/g,' ').trim();
+  else if(m = full.match(/(?:Billed\s+to|Bill\s+to|Sold\s+to|Buyer|Customer(?:\s*Name)?|Party(?!\s*(?:Mob|Pending|GST))(?:\s*Name)?)\s*[.:=]*\s*([A-Za-z].+?)(?:\s+\(|\s+Invoice|\s+Inv\b|\s+Shipped|\s+GSTIN|\s+Ph|\s+Mob|\s+Date|\d{10}|$)/i))
+    bill.customer = m[1].replace(/\s+/g,' ').trim();
+  bill.pdfNet = pdfFindNetAmount(full);
+  bill.taxBases = pdfFindTaxBases(full);
+  const ga = [...full.matchAll(/(\d{2}[A-Z]{5}\d{4}[A-Z]\d[A-Z]\w)/g)];
+  if(ga.length >= 2) bill.gstin = ga[1][1];
+  if(/\bCREDIT\b/.test(full)) bill.payment = 'CREDIT';
+  const hIdx = pdfFindHeader(lines);
+  if(hIdx >= 0){
+    const cols = pdfMapCols(lines[hIdx]);
+    const ex = pdfExtractRows(lines, hIdx, cols, full);
+    bill.rawItems = ex.items;
+    bill.returnAmt = ex.returnAmt;
+    bill.inReturn = ex.inReturn;
+  }
+  if(!bill.no && !bill.rawItems.length) return null;
+  return bill;
+}
+/* fill modes — with HSN truncation and item matching */
+function pdfGroupGst(items, qm, errors, billNo){
+  const g = {};
+  for(const it of items){
+    const k = it.gst||0;
+    if(!g[k]) g[k] = { gst:k, q:0, fq:0, amt:0, disc:0, hsns:new Set(), units:new Set(), names:[] };
+    const { q, fq } = pdfParseQty(it.qty, qm);
+    g[k].q += q; g[k].fq += fq;
+    g[k].amt += it.amount||(q*it.rate); g[k].disc += it.disc||0;
+    if(it.hsn) g[k].hsns.add(pdfTruncHsn(it.hsn));
+    if(it.unit) g[k].units.add(it.unit);
+    g[k].names.push(it.name);
+    if(!it.name && !it.hsn) errors.push({bill:billNo, msg:L('आइटम बिना नाम और HSN','Item without name and HSN'), gst:k});
+    else if(!it.hsn && it.name) errors.push({bill:billNo, msg:L('HSN नहीं मिला: ','HSN missing: ')+it.name, gst:k, item:it.name});
+  }
+  return Object.values(g).map(v => {
+    const hsn = v.hsns.size===1 ? [...v.hsns][0] : '';
+    const unit = v.units.size===1 ? [...v.units][0] : 'pcs';
+    const matched = pdfMatchItem(v.names[0], hsn, v.gst);
+    const rate = v.q>0?Math.round(v.amt/v.q*1e6)/1e6:0;
+    return { iid:matched?matched.id:null, n: matched?matched.name:((v.gst ? v.gst+'%' : '0%') + L(' वाले सामान',' items')),
+      hsn:matched?matched.hsn:hsn, unit:matched?matched.unit:unit,
+      q:v.q, fq:v.fq, r:rate, gst:v.gst, dp:0, da:0 };
+  });
+}
+function pdfGroupHsn(items, qm, errors, billNo){
+  const g = {};
+  for(const it of items){
+    const h = pdfTruncHsn(it.hsn)||'MISC', k = h + '|' + (it.gst||0);
+    if(!g[k]) g[k] = { hsn:h, gst:it.gst, q:0, fq:0, amt:0, disc:0, units:new Set() };
+    const { q, fq } = pdfParseQty(it.qty, qm);
+    g[k].q += q; g[k].fq += fq;
+    g[k].amt += it.amount||(q*it.rate); g[k].disc += it.disc||0;
+    if(it.unit) g[k].units.add(it.unit);
+    if(!it.hsn) errors.push({bill:billNo, msg:L('HSN नहीं मिला: ','HSN missing: ')+(it.name||'?'), gst:it.gst, item:it.name});
+  }
+  return Object.values(g).map(v => {
+    const unit = v.units.size===1 ? [...v.units][0] : 'pcs';
+    const matched = pdfMatchItem('', v.hsn, v.gst);
+    return { iid:matched?matched.id:null, n:matched?matched.name:('HSN '+v.hsn), hsn:v.hsn==='MISC'?'':v.hsn, unit:matched?matched.unit:unit,
+      q:v.q, fq:v.fq, r:v.q>0?Math.round(v.amt/v.q*1e6)/1e6:0, gst:v.gst, dp:0, da:0 };
+  });
+}
+function pdfItemWise(items, qm, errors, billNo){
+  return items.map(it => {
+    const { q, fq } = pdfParseQty(it.qty, qm);
+    const hsn = pdfTruncHsn(it.hsn);
+    if(!it.name && !hsn) errors.push({bill:billNo, msg:L('आइटम बिना नाम और HSN','Item without name and HSN'), gst:it.gst});
+    else if(!hsn && it.name) errors.push({bill:billNo, msg:L('HSN नहीं मिला: ','HSN missing: ')+it.name, gst:it.gst, item:it.name});
+    else if(hsn && !it.name) errors.push({bill:billNo, msg:L('नाम नहीं मिला, HSN: ','Name missing, HSN: ')+hsn, gst:it.gst, hsn});
+    const matched = pdfMatchItem(it.name, it.hsn, it.gst);
+    return { iid:matched?matched.id:null, n:matched?matched.name:(it.name||('HSN '+hsn)), hsn:matched?matched.hsn:hsn,
+      unit:matched?matched.unit:it.unit, q, fq, r:it.amount&&q>0?Math.round(it.amount/q*1e6)/1e6:it.rate, gst:it.gst, dp:0, da:0 };
+  });
+}
+/* build invoice objects */
+function pdfBuildInvoices(parsed, fillMode, qtyMode, withPH, entryType){
+  const bills = [], allErrors = [];
+  for(const p of parsed){
+    let lines, errors = [];
+    const bno = p.no||('IMP-'+(bills.length+1));
+    if(fillMode === 'gst') lines = pdfGroupGst(p.rawItems, qtyMode, errors, bno);
+    else if(fillMode === 'hsn') lines = pdfGroupHsn(p.rawItems, qtyMode, errors, bno);
+    else lines = pdfItemWise(p.rawItems, qtyMode, errors, bno);
+    if(!lines.length) lines = [{ n:L('(ख़ाली)','(empty)'), hsn:'', unit:'pcs', q:0, r:0, gst:0 }];
+    for(const ln of lines){
+      if(!ln.iid && (ln.n || ln.hsn)) ln.iid = pdfAutoItem({name:ln.n, hsn:ln.hsn, unit:ln.unit, rate:ln.r}, ln.gst);
+    }
+    const cust = pdfFindCustomer(p.customer, p.gstin);
+    const inv = { no:bno, _entryType:entryType||'sale',
+      cid:cust?cust.id:'CASH', cn:cust?cust.name:(p.customer||'Cash'), cp:cust?cust.phone:'', cgstin:p.gstin||'', cemail:'', caddr:'', cextra:{},
+      cd:p.date||new Date().toISOString().slice(0,10),
+      lines:lines.map(l => cleanLine(l)),
+      paid:p.payment!=='CREDIT', pmode:p.payment==='CASH'?'Cash':'',
+      ts:Date.now() };
+    if(p.gstin) inv.pos = typeof stCode==='function' ? stCode(p.gstin.slice(0,2)) : undefined;
+    if(p.returnAmt > 0){
+      inv.ch = [{ n:'Sale Return', a:-p.returnAmt, gst:0 }];
+      if(p.taxBases){
+        const ours = {};
+        for(const it of p.rawItems){ const k = it.gst||0; ours[k] = (ours[k]||0) + (it.amount||0); }
+        const pdfSum = p.taxBases.reduce((a,b)=>a+b.base,0), ourSum = p.taxBases.reduce((a,b)=>a+(ours[b.gst]||0),0);
+        if(Math.abs(ourSum - p.returnAmt - pdfSum) < 1){
+          inv.ch = p.taxBases.map(b => ({ n:'Sale Return', a:-Math.round(((ours[b.gst]||0) - b.base)*100)/100, gst:b.gst })).filter(c => c.a < 0);
+        }
+      }
+    }
+    if(db.settings.ro) inv.ro = true;
+    inv.total = totals(inv).total;
+    if(p.pdfNet){
+      inv._pdfNet = p.pdfNet;
+      if(Math.abs(inv.total - p.pdfNet) > 1) errors.push({ bill:bno, msg:L('कुल मेल नहीं खाता — PDF: ','Total mismatch — PDF: ')+money(p.pdfNet)+L(', ऐप: ',', App: ')+money(inv.total) });
+    }
+    if(errors.length) inv._errors = errors;
+    allErrors.push(...errors);
+    bills.push(inv);
+  }
+  if(withPH && bills.length > 1){
+    const nums = bills.map(b => parseInt(b.no.replace(/\D/g,''))).filter(n => !isNaN(n) && n > 0).sort((a,b)=>a-b);
+    if(nums.length > 1){
+      const pfx = bills[0].no.replace(/\d+$/, ''), pad = String(nums[nums.length-1]).length;
+      const set = new Set(nums);
+      for(let n = nums[0]+1; n < nums[nums.length-1]; n++){
+        if(!set.has(n)){
+          const ph = { no:pfx+String(n).padStart(pad,'0'), _entryType:entryType||'sale',
+            cid:'CASH', cn:'Cash', cp:'', cgstin:'', cemail:'', caddr:'', cextra:{},
+            cd:bills[0].cd, lines:[cleanLine({ n:L('प्लेसहोल्डर','Placeholder'), hsn:'', unit:'pcs', q:0, r:1, gst:0 })],
+            paid:true, pmode:'Cash', ts:Date.now(), total:1 };
+          if(db.settings.ro) ph.ro = true;
+          bills.push(ph);
+        }
+      }
+    }
+  }
+  bills.sort((a,b) => { const na=parseInt(a.no.replace(/\D/g,''))||0, nb=parseInt(b.no.replace(/\D/g,''))||0; return na-nb; });
+  window._pdfAllErrors = allErrors;
+  return bills;
+}
+/* preview table */
+function pdfRenderPreview(bills){
+  const el = document.getElementById('pdfPreview'); if(!el) return;
+  if(!bills.length){ el.innerHTML = '<p class="due">'+L('कोई बिल नहीं मिला','No bills found')+'</p>'; return; }
+  window._pdfBills = bills;
+  const errCount = (window._pdfAllErrors||[]).length;
+  const rows = bills.slice(0,300).map((b,i) => '<tr'+(b.total<=1&&b.cn==='Cash'?' style="opacity:.5"':'')+(b._errors&&b._errors.length?' style="background:#fff3cd"':'')+'>'
+    +'<td>'+(i+1)+'</td><td>'+esc(b.no)+'</td><td>'+b.cd+'</td>'
+    +'<td>'+esc(b.cn)+(b.cgstin?' <small style="color:#2563eb">GST</small>':'')+'</td>'
+    +'<td>'+b.lines.length+'</td><td style="text-align:right">'+money(b.total)+'</td>'
+    +(b.ch&&b.ch.length?'<td style="color:#c0392b">'+money(b.ch[0].a)+'</td>':'<td></td>')
+    +(b._errors&&b._errors.length?'<td style="color:#dc2626">⚠️'+b._errors.length+'</td>':'<td>✅</td>')+'</tr>').join('');
+  el.innerHTML = (errCount?'<p style="color:#dc2626;font-weight:bold">⚠️ '+errCount+' '+L('एरर मिले — सेव के बाद एरर लिस्ट में ठीक कर सकते हैं','errors found — you can fix them in the error list after saving')+'</p>':'')
+    +'<table style="font-size:13px"><tr><th>#</th><th>'+L('बिल नं.','Bill No')+'</th><th>'+L('तारीख़','Date')+'</th>'
+    +'<th>'+L('ग्राहक','Customer')+'</th><th>'+L('लाइनें','Lines')+'</th><th>'+L('कुल','Total')+'</th><th>'+L('रिटर्न','Return')+'</th><th>'+L('स्टेटस','Status')+'</th></tr>'
+    +rows+'</table>'
+    +(bills.length>300?'<p>…'+L('और','and')+' '+(bills.length-300)+' '+L('और बिल','more bills')+'</p>':'')
+    +'<div style="margin-top:12px"><button class="green" onclick="pdfSaveBills()">💾 '+L(bills.length+' बिल सेव करें','Save '+bills.length+' bills')
+    +'</button> <button class="gray" onclick="closePreview()">'+L('रद्द','Cancel')+'</button></div>';
+}
+function pdfSaveBills(){
+  const bills = window._pdfBills; if(!bills||!bills.length) return;
+  if(!confirm(L(bills.length+' बिल सेव होंगे — पक्का है?',bills.length+' bills will be saved — sure?'))) return;
+  let added = 0, skipped = 0, errCount = 0;
+  const entryType = bills[0]&&bills[0]._entryType||'sale';
+  const store = (entryType==='purch') ? db.purchases : (entryType==='rcpt') ? db.receipts : (entryType==='pay') ? db.payments : (entryType==='cn') ? db.cnotes : (entryType==='dn') ? db.dnotes : db.invoices;
+  if(!db.pdfErrors) db.pdfErrors = [];
+  for(const inv of bills){
+    if(store.some(e => e.no === inv.no)){ skipped++; continue; }
+    if(inv.cn !== 'Cash' && inv.cid === 'CASH'){
+      let cust = pdfFindCustomer(inv.cn, inv.cgstin);
+      if(!cust){
+        cust = { id:'C'+randHex(), name:inv.cn, phone:'', gstin:inv.cgstin||'', email:'', address:'', extra:{},
+          group:inv.cgstin ? (entryType==='purch'?'Sundry Creditors':'Sundry Debtors') : 'Cash-in-hand' };
+        db.customers.push(cust);
+      }
+      inv.cid = cust.id; inv.cn = cust.name;
+    }
+    if(inv._errors && inv._errors.length){
+      for(const e of inv._errors) db.pdfErrors.push({...e, no:inv.no, type:entryType, ts:Date.now()});
+      errCount += inv._errors.length;
+    }
+    delete inv._errors; delete inv._entryType;
+    store.push(inv);
+    added++;
+  }
+  save();
+  closePreview();
+  window._pdfBills = null; window._pdfAllErrors = null;
+  let msg = L(added+' बिल सेव हो गए','bills saved: '+added);
+  if(skipped) msg += ', '+skipped+' '+L('पहले से थे','already existed');
+  if(errCount) msg += ' · ⚠️ '+errCount+' '+L('एरर — एरर लिस्ट में देखें','errors — see error list');
+  toast(msg);
+  if(typeof tab!=='undefined' && tab === 'list') renderList();
+}
+function pdfSaveBankEntries(){
+  const entries = window._pdfBankEntries; if(!entries||!entries.length) return;
+  if(!confirm(L(entries.length+' Journal एंट्री सेव होंगी — पक्का है?',entries.length+' journal entries will be saved — sure?'))) return;
+  let added = 0, skipped = 0;
+  for(const e of entries){
+    if(db.journals.some(j => j.kind==='bk' && j.date===e.date && j.amt===e.amt && j.note===e.note)){ skipped++; continue; }
+    db.journals.push(e);
+    added++;
+  }
+  save();
+  closePreview();
+  window._pdfBankEntries = null; window._pdfBankAcc = null;
+  let msg = L(added+' Journal एंट्री सेव हो गईं','journal entries saved: '+added);
+  if(skipped) msg += ', '+skipped+' '+L('पहले से थीं','already existed');
+  toast(msg);
+}
+/* PDF import error list */
+function openPdfErrors(){
+  if(!db.pdfErrors || !db.pdfErrors.length){ toast(L('कोई एरर नहीं','No errors')); return; }
+  const rows = db.pdfErrors.map((e,i) => '<tr><td>'+(i+1)+'</td><td>'+esc(e.no||'')+'</td><td>'+esc(e.type||'sale')+'</td>'
+    +'<td>'+esc(e.msg)+'</td><td>'+(e.gst||0)+'%</td>'
+    +'<td><button class="sm" onclick="pdfFixError('+i+')">🔧 '+L('ठीक करें','Fix')+'</button>'
+    +' <button class="sm gray" onclick="pdfDismissError('+i+')">✕</button></td></tr>').join('');
+  openWin(`<h3>⚠️ ${L('PDF इम्पोर्ट एरर','PDF Import Errors')} (${db.pdfErrors.length})</h3>
+    <p style="font-size:13px;color:#666">${L('इन बिलों में कुछ आइटम का HSN या नाम नहीं मिला — यहाँ से ठीक करें','These bills have items with missing HSN or name — fix them here')}</p>
+    <table style="font-size:13px"><tr><th>#</th><th>${L('बिल','Bill')}</th><th>${L('टाइप','Type')}</th><th>${L('एरर','Error')}</th><th>GST</th><th></th></tr>${rows}</table>
+    <div style="margin-top:10px"><button class="gray" onclick="if(confirm('${L('सब एरर हटाएँ?','Clear all errors?')}')){db.pdfErrors=[];save();closePreview();}">${L('सब हटाएँ','Clear all')}</button></div>`);
+}
+function pdfFixError(idx){
+  const e = db.pdfErrors[idx]; if(!e) return;
+  const store = e.type==='purch'?db.purchases:e.type==='rcpt'?db.receipts:e.type==='pay'?db.payments:e.type==='cn'?db.cnotes:e.type==='dn'?db.dnotes:db.invoices;
+  const inv = store.find(b => b.no === e.no);
+  if(inv){
+    closePreview();
+    setTimeout(()=>{ showTab(e.type==='purch'?'purch':'new'); loadBill(inv); },100);
+  } else { toast(L('बिल नहीं मिला: ','Bill not found: ')+e.no); }
+}
+function pdfDismissError(idx){
+  db.pdfErrors.splice(idx, 1); save(); openPdfErrors();
 }
 
 /* ---------- Item list (sale and purchase rates, HSN, GST, photo, stock) ---------- */
@@ -3011,6 +3834,9 @@ function renderSettings(){
       <div style="grid-column:1/-1"><label>${t('cfields')}</label><input id="scf" value="${esc(s.cfields.join(', '))}"><p class="hint2">${t('cfieldsHint')}</p></div>
     </div>
     ${swc('sro', s.ro, L('हर नए बिल में Round off अपने-आप चालू रहे', 'Round off is on by default in every new bill'))}
+    <div class="secT">📊 HSN ${L('अंक','Digits')}</div>
+    <div class="grid2"><div><label>HSN ${L('अंक','Digits')}</label><select id="hsnDig">${opt('4',String(s.hsnDigits===6?6:4),'4 '+L('अंक (< ₹5CR टर्नओवर)','digits (< ₹5CR turnover)'))}${opt('6',String(s.hsnDigits===6?6:4),'6 '+L('अंक (≥ ₹5CR टर्नओवर)','digits (≥ ₹5CR turnover)'))}</select></div></div>
+    <p class="hint2">${L('₹5CR से कम टर्नओवर → 4 अंक, ₹5CR से ज़्यादा → 6 अंक। PDF इम्पोर्ट में भी यही लागू होगा।','Turnover < ₹5CR → 4 digits, ≥ ₹5CR → 6 digits. This also applies to PDF import.')}</p>
     <div class="secT">🔢 ${t('billNoSec')}</div>
     <div class="grid3">
       <div><label>${t('billNoMode')}</label><select id="bnm">${opt('auto', s.billNoMode === 'manual' ? '' : 'auto', t('billNoAuto'))}${opt('manual', s.billNoMode, t('billNoManual'))}</select></div>
@@ -3093,6 +3919,7 @@ async function saveSettings(){
   s.billPrefix = document.getElementById('bpf').value;
   s.next = Math.max(1, Number(document.getElementById('bnx').value) || s.next);
   s.entryMode = document.getElementById('entm').value;
+  s.hsnDigits = Number(document.getElementById('hsnDig').value) || 4;
   s.paper = document.getElementById('paper').value;
   s.terms = document.getElementById('termsTxt').value.trim();
   s.footer = document.getElementById('footerTxt').value.trim();
@@ -3850,7 +4677,8 @@ function renderPay(){
     .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   if(LIST.pay){
     v.innerHTML = viewHead('📋', L('पेमेंट की सूची', 'Payments list'), L('आपने किसे कितना पैसा दिया', 'Who you paid and how much')) + tiles([[L('कुल पेमेंट', 'Total paid'), money(pv.reduce((a, p) => a + p.amt, 0)), 'red', '💸'], [L('एंट्री', 'Entries'), pv.length, '', '🧾']]) +
-      `<div class="card">${pv.length ? `<div style="overflow-x:auto"><table><tr><th>${t('date')}</th><th>${L('नंबर', 'No.')}</th><th>${L('किसे', 'Paid to')}</th><th>${t('payMode')}</th><th>${L('रक़म', 'Amount')}</th><th></th></tr>
+      `<div class="card">
+      ${pv.length ? `<div style="overflow-x:auto"><table><tr><th>${t('date')}</th><th>${L('नंबर', 'No.')}</th><th>${L('किसे', 'Paid to')}</th><th>${t('payMode')}</th><th>${L('रक़म', 'Amount')}</th><th></th></tr>
         ${pv.map(p => `<tr class="line"><td>${fmtDate(p.date)}</td><td>${esc(p.no)}</td><td>${esc(p.to)}${p.note ? `<br><small style="color:#6b7a90">${esc(p.note)}</small>` : ''}</td><td>${esc(p.mode)}</td><td class="due">${money(p.amt)}</td>
         <td><button class="red sm" onclick="delPv('${p.src}','${p.id}')">${t('del')}</button></td></tr>`).join('')}</table></div>` : `<p class="hint2">${L('अभी कोई पेमेंट नहीं।', 'No payments yet.')}</p>`}</div>`;
     return;
@@ -4306,6 +5134,10 @@ function renderHome(){
   ${tiles([[L('आज की बिक्री', 'Sales today'), money(sales(d0, d0)), 'green', '🧾'], [L('इस महीने', 'This month'), money(sales(m0, d0)), 'blue', '📅'],
     [L('लेना है', 'To receive'), money(recv), 'red', '📥'], [L('देना है', 'To pay'), money(pay), '', '📤'],
     [L('हाथ में कैश', 'Cash in hand'), money(accBal('sys:cash')), 'green', '💵'], [L('बैंक में', 'In bank'), money(accBal('sys:bank')), 'blue', '🏦']])}
+  <div class="card" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:12px 16px">
+    <button style="background:#7c3aed;color:#fff;border:none;border-radius:8px;padding:10px 18px;font-size:15px;cursor:pointer" onclick="openPdfImport()">📄 ${L('PDF से बिल भरें', 'Import bills from PDF')}</button>
+    ${(db.pdfErrors&&db.pdfErrors.length)?`<button style="background:#dc2626;color:#fff;border:none;border-radius:8px;padding:10px 18px;font-size:15px;cursor:pointer" onclick="openPdfErrors()">⚠️ ${db.pdfErrors.length} ${L('एरर ठीक करें','Fix errors')}</button>`:''}
+  </div>
   ${low || exp ? `<div class="card alerts">${low ? `<button class="light" onclick="SS_F='low';showTab('stocksum')">⚠️ ${low} ${L('सामान का स्टॉक कम है', 'items are low on stock')}</button>` : ''}
     ${exp ? `<button class="light" onclick="SS_F='exp';showTab('stocksum')">⏰ ${exp} ${L('बैच 30 दिन में एक्सपायर', 'batches expire within 30 days')}</button>` : ''}</div>` : ''}
   ${chartCard()}`;
@@ -4530,7 +5362,7 @@ async function doLogin(){
   const pin = document.getElementById('ul_pin').value.trim();
   if(!u || await pbkdf2hex(pin, u.salt) !== u.hash){ guardFail('ulogin'); err.textContent = t('pinWrong'); return; }
   guardOk('ulogin'); CUR_USER = u; el.style.display = 'none'; document.getElementById('ul_pin').value = '';
-  logAct(L('लॉगिन', 'Login'), u.name); renderSide(); renderMenu(); showTab('home');
+  logAct(L('लॉगिन', 'Login'), u.name); renderSide(); renderMenu(); restoreTab();
 }
 function logout(){ CUR_USER = null; startLogin(); }
 /* block screens a staff member is not allowed to open */
@@ -5492,7 +6324,7 @@ function makeListPdf(kind){
 (async function boot(){
 if(NEED_IDB){ try{ const str = await idbOp('readonly', st => st.get('db:' + DB_KEY)); if(str) db = normalize(JSON.parse(str)); }catch(e){} }
 try{ if(navigator.storage && navigator.storage.persist) navigator.storage.persist(); }catch(e){} /* ask the phone not to clear our data */
-db.settings.lang = 'en'; /* the app always opens in English; Hindi can be picked from the top-right box */
+if(!WAS_REFRESH) db.settings.lang = 'en'; /* the app always opens in English; Hindi can be picked from the top-right box */
 save();
 applyLang();
 fitHeader();
@@ -5504,7 +6336,10 @@ startLogin();
 restoreBackupHandle();
 showLockIfNeeded();
 resetIdle();
+if(WAS_REFRESH){ try{ sessionStorage.setItem('be_nozip', '1'); }catch(e){} }
 startZip();
+/* with staff accounts the screen comes back after login; some screens need the second script block, so wait for it */
+if(!db.users.length){ if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', restoreTab); else restoreTab(); }
 })();
 </script>
 <div id="licLock" style="display:none;position:fixed;inset:0;background:#1f5fbf;z-index:30;align-items:center;justify-content:center;flex-direction:column;color:#fff;gap:10px;padding:20px;text-align:center">

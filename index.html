@@ -694,6 +694,7 @@ function pick(v, list, def){ return list.includes(v) ? v : def; }
 function cleanLine(l){
   const o = { iid:l.iid ? safeId(l.iid) : null, n:safeStr(l.n, 200), hsn:safeStr(l.hsn, 20),
     unit:pick(l.unit, UNITS, 'pcs'), q:safeNum(l.q), r:safeNum(l.r), gst:safeNum(l.gst) };
+  if(o.iid && Number.isFinite(l.saleCost)){ o.saleCost = l.saleCost; if(l.estimatedCost) o.estimatedCost = true; }
   if(safeNum(l.fq)) o.fq = Math.abs(safeNum(l.fq));
   if(safeNum(l.dp)) o.dp = Math.min(100, Math.abs(safeNum(l.dp)));
   if(safeNum(l.da)) o.da = Math.abs(safeNum(l.da));
@@ -753,7 +754,7 @@ function normalize(d){
   d.groups = arr(d.groups).map(g => ({ id:safeId(g.id) || ('G' + randHex()), name:safeStr(g.name, 80), parent:safeStr(g.parent, 80) })).filter(g => g.name);
   d.items = arr(d.items).map(i => ({ id:safeId(i.id) || ('I' + randHex()), name:safeStr(i.name, 200), photo:safeImg(i.photo), hsn:safeStr(i.hsn, 20),
     gst:safeNum(i.gst), unit:pick(i.unit, UNITS, 'pcs'), sale:safeNum(i.sale), buy:safeNum(i.buy), stock:safeNum(i.stock),
-    bc:safeStr(i.bc, 60), minQty:safeNum(i.minQty), stockDate:safeDate(i.stockDate),
+    bc:safeStr(i.bc, 60), minQty:safeNum(i.minQty), openingCost:safeNum(i.openingCost ?? i.buy), stockDate:safeDate(i.stockDate),
     grp:safeStr(i.grp, 60), sale2:safeNum(i.sale2), alt:safeTxt(i.alt, 20), conv:Math.max(0, safeNum(i.conv)),
     srl:!!i.srl || undefined, sch:(i.sch && safeNum(i.sch.b) > 0 && safeNum(i.sch.f) > 0) ? { b:safeNum(i.sch.b), f:safeNum(i.sch.f) } : undefined }));
   d.suppliers = arr(d.suppliers).map(x => ({ id:safeId(x.id) || ('S' + randHex()), name:safeStr(x.name, 200),
@@ -803,11 +804,17 @@ function normalize(d){
     perms:{ rep:!!(u.perms && u.perms.rep), setup:!!(u.perms && u.perms.setup), del:!!(u.perms && u.perms.del) } })).filter(u => u.name && u.hash);
   s.favs = (Array.isArray(s.favs) ? s.favs : []).map(x => String(x).replace(/[^a-z@]/g, '').slice(0, 20)).filter(Boolean).slice(0, 12);
   ['nextRcpt','nextCn','nextDn','nextQt','nextSo','nextDc','nextPv','nextCt','nextPur','nextPo','nextTr'].forEach(k => { s[k] = Math.max(1, Math.floor(safeNum(s[k])) || 1); });
+  const costs = new Map(d.items.map(it => [it.id, it.buy]));
+  function restoredLine(raw){
+    const l = line(raw);
+    if(l.iid && l.saleCost === undefined && costs.has(l.iid)){ l.saleCost = costs.get(l.iid); l.estimatedCost = true; }
+    return l;
+  }
   d.invoices = arr(d.invoices).map(inv => {
     const lines = Array.isArray(inv.lines) ? inv.lines : (Array.isArray(inv.items) ? inv.items.map(l => ({ n:l.n, q:l.q, r:l.r, gst:s.gst })) : []);
     return { no:safeTxt(inv.no, 40), cid:inv.cid ? safeId(inv.cid) : null, cn:safeStr(inv.cn, 200), cp:safeStr(inv.cp, 30),
       cgstin:safeStr(inv.cgstin, 20), cemail:safeStr(inv.cemail, 100), caddr:safeStr(inv.caddr, 300), cextra:extra(inv.cextra),
-      cd:safeDate(inv.cd), lines:lines.filter(l => l && typeof l === 'object').map(line),
+      cd:safeDate(inv.cd), lines:lines.filter(l => l && typeof l === 'object').map(restoredLine),
       paid:!!inv.paid, pmode:safeStr(inv.pmode, 30), total:r2p(safeNum(inv.total)), ts:safeNum(inv.ts) || undefined, gd:inv.gd ? safeId(inv.gd) : undefined, pos:stCode(inv.pos), ...cleanBillExtra(inv) };
   });
   /* bills that repeat every month (rent, service charge): a saved bill is copied on the chosen day */
@@ -869,11 +876,13 @@ function flushSave(){
   const at = db.settings.savedAt = Math.max(Date.now(), (db.settings.savedAt || 0) + 1), str = JSON.stringify(db); let ok = true;
   try{ localStorage.setItem(DB_KEY, str); localStorage.removeItem(DB_KEY + '_big'); }catch(e){ ok = false; try{ localStorage.setItem(DB_KEY + '_big', '1'); }catch(e2){} }
   const put = idbOp('readwrite', st => { st.put(at, 'sv:' + DB_KEY); return st.put(str, 'db:' + DB_KEY); });
-  if(ok) put.catch(() => {});
+  let durable;
+  if(ok){ put.catch(() => {}); durable = Promise.resolve(true); }
   /* too big for quick storage: the old copy there is replaced by a small marker only after the large store has really taken the data */
-  else put.then(() => { saveWarned = false; try{ localStorage.setItem(DB_KEY, JSON.stringify({ __idb:1, settings:{ name:db.settings.name, lang:db.settings.lang, zipOn:db.settings.zipOn, savedAt:at } })); }catch(e){} })
+  else durable = put.then(() => { saveWarned = false; try{ localStorage.setItem(DB_KEY, JSON.stringify({ __idb:1, settings:{ name:db.settings.name, lang:db.settings.lang, zipOn:db.settings.zipOn, savedAt:at } })); }catch(e){} return true; })
     .catch(() => { saveDirty = true; if(!saveWarned){ saveWarned = true; alert(L('⚠️ डेटा सेव नहीं हो पाया। फ़ोन / कंप्यूटर में जगह ख़ाली करें और अभी बैकअप लें। ऐप बंद न करें।', '⚠️ Your data could not be saved. Free some space and take a backup now. Do not close the app.')); } });
   autoBackup();
+  return durable;
 }
 function markSave(){ saveDirty = true; clearTimeout(saveTimer); saveTimer = setTimeout(flushSave, 200); }
 window.addEventListener('pagehide', flushSave);
@@ -898,7 +907,9 @@ function guardOk(k){ localStorage.removeItem('be_guard_' + k); }
 
 /* ---------- Automatic backup to a chosen folder ---------- */
 let backupDir = null;
-let lastBackup = '';
+let lastBackup = '', backupFailed = false;
+try{ lastBackup = localStorage.getItem('backup-time:' + DB_KEY) || ''; }catch(e){}
+let backupQueue = Promise.resolve();
 function idbOp(mode, fn){
   return new Promise((res, rej) => {
     const req = indexedDB.open('billeasy-cfg', 1);
@@ -920,8 +931,7 @@ async function pickBackupFolder(){
   try{
     backupDir = await window.showDirectoryPicker({ mode:'readwrite' });
     await idbOp('readwrite', st => st.put(backupDir, 'dir'));
-    await writeBackup();
-    alert(t('backupSet'));
+    if(await writeBackup()) alert(t('backupSet'));
     renderSettings();
   }catch(e){ /* user cancelled */ }
 }
@@ -929,16 +939,29 @@ async function grantBackup(){
   if(!backupDir) return;
   if((await backupDir.requestPermission({ mode:'readwrite' })) === 'granted'){ await writeBackup(); renderSettings(); }
 }
-async function writeBackup(){
+function writeBackup(){
+  if(!backupDir || db.settings.backupMode !== 'auto') return Promise.resolve(false);
+  backupQueue = backupQueue.then(writeFolderCopy, writeFolderCopy);
+  return backupQueue;
+}
+async function writeFolderCopy(){
   if(!backupDir || db.settings.backupMode !== 'auto') return;
   try{
-    if((await backupDir.queryPermission({ mode:'readwrite' })) !== 'granted') return;
+    if((await backupDir.queryPermission({ mode:'readwrite' })) !== 'granted') throw Error('permission');
     const fh = await backupDir.getFileHandle(CO === 'main' ? 'billeasy-backup.json' : 'billeasy-backup-' + CO + '.json', { create:true });
     const w = await fh.createWritable();
-    await w.write(JSON.stringify(db, null, 2));
+    const data = JSON.stringify(db);
+    await w.write(data);
     await w.close();
-    lastBackup = new Date().toLocaleString();
-  }catch(e){ /* keep working even if backup fails */ }
+    const copy = await backupDir.getFileHandle('billeasy-' + CO + '-day-' + new Date().getDay() + '.json', {create:true});
+    const stream = await copy.createWritable(); await stream.write(data); await stream.close();
+    lastBackup = new Date().toLocaleString(); backupFailed = false;
+    try{ localStorage.setItem('backup-time:' + DB_KEY, lastBackup); }catch(e){}
+    return true;
+  }catch(e){
+    if(!backupFailed) alert(L('फ़ोल्डर में बैकअप पूरा नहीं हुआ। अनुमति और खाली जगह जाँचें।','Folder backup failed. Check permission and storage.'));
+    backupFailed = true; return false;
+  }
 }
 function autoBackup(){ writeBackup(); }
 function setBackupMode(m){
@@ -998,11 +1021,11 @@ function r2p(v){ return Math.round((Number(v) + (v < 0 ? -1e-9 : 1e-9)) * 100) /
 function totals(inv){
   const inter = isInter(inv.pos), N = v => Number(v) || 0;
   const base = (inv.lines || []).map(l => {
-    const gross = N(l.q) * N(l.r), ld = gross < 0 ? Math.max(gross, gross * N(l.dp) / 100) : Math.min(gross, gross * N(l.dp) / 100 + N(l.da));
+    const gross = N(l.q) * N(l.r), ld = Math.sign(gross) * Math.min(Math.abs(gross), Math.abs(gross) * N(l.dp) / 100 + N(l.da));
     return { l, gross, ld, pre0:gross - ld };
   });
   const pre0 = base.reduce((a, x) => a + x.pre0, 0);
-  const bd = Math.min(pre0, pre0 * N(inv.bdp) / 100 + N(inv.bda)), f = pre0 > 0 ? (pre0 - bd) / pre0 : 1;
+  const bd = Math.sign(pre0) * Math.min(Math.abs(pre0), Math.abs(pre0) * N(inv.bdp) / 100 + N(inv.bda)), f = pre0 !== 0 ? (pre0 - bd) / pre0 : 1;
   const mk = (o, pre, rate) => { const tax = pre * rate / 100;
     return Object.assign(o, { pre, gst:rate, tax, cgst:inter ? 0 : tax / 2, sgst:inter ? 0 : tax / 2, igst:inter ? tax : 0, tot:pre + tax }); };
   const rows = base.map(x => mk({ l:x.l, n:x.l.n, hsn:x.l.hsn, unit:x.l.unit, q:N(x.l.q), fq:N(x.l.fq), r:N(x.l.r), gross:x.gross, disc:x.ld + x.pre0 * (1 - f) }, x.pre0 * f, N(x.l.gst)));
@@ -1975,6 +1998,16 @@ function saveItemWin(){
   toast(L('सामान बन गया और बिल में जुड़ गया', 'Item created and added to the bill'));
   closePreview(); addFromItem(it.id);
 }
+function recordSale(invoice, editing = false){
+  for(const l of invoice.lines){
+    if(editing && Number.isFinite(l.saleCost)) continue;
+    const it = l.iid && itemById(l.iid);
+    if(it) l.saleCost = Number(it.buy) || 0;
+    else delete l.saleCost;
+    delete l.estimatedCost;
+  }
+  db.invoices.push(invoice);
+}
 let SAVING = false;
 async function saveInv(){
   if(SAVING || !validCur()) return;
@@ -2003,7 +2036,7 @@ async function saveInv(){
   }
   inv.paid = !!cur.paid;
   inv.pmode = cur.pmode || t('mCash');
-  db.invoices.push(inv);
+  recordSale(inv, !!editingNo);
   if(inv.paid) addAutoPayment(inv); else if(inv.total > 0 && billGot(inv.no) >= inv.total - 0.005) inv.paid = true;
   save();
   if(window._quietSave) toast('✅ ' + t('saved') + ': ' + inv.no); else alert(t('saved') + ': ' + inv.no + lowStockNote());
@@ -2103,12 +2136,12 @@ function pdfBankNum(s){
   const v = parseFloat(t);
   return { v: neg ? -v : v, typ };
 }
-function pdfParseBankStatement(pages){
+async function pdfParseBankStatement(pages){
   const DATE_RE = new RegExp('^' + PDF_DATE.replace('|\\d{8}', '') + '$', 'i'), toDate = pdfParseDate;
   const SKIP_RE = /(opening\s*balance|closing\s*balance|brought\s*forward|carried\s*forward|b\/f|c\/f|grand\s*total|^total|transaction\s*total)/i;
   let bankName = '', acNo = '', opening = null, colX = null;
   const txns = [];
-  for(const items of pages){
+  for await(const items of pages){
     const lines = pdfTextLines(items);
     for(const ln of lines){
       if(!bankName){
@@ -2349,16 +2382,23 @@ async function handlePdfFile(inp){
     if(gone()) return;
     const doc = await lib.getDocument({ data }).promise; if(gone()) return; window._pdfDoc = doc;
     st.innerHTML = '📖 ' + doc.numPages + ' ' + L('पेज मिले, पार्स हो रहे हैं…', 'pages found, parsing…');
-    const pages = [];
-    for(let i = 1; i <= doc.numPages; i++){
-      const pg = await doc.getPage(i);
-      const content = await pg.getTextContent(); if(gone()) return;
-      pages.push(content.items);
-      if(i % 100 === 0) st.innerHTML = '📖 ' + L('पेज', 'Page') + ' ' + i + '/' + doc.numPages + '…';
+    async function* readPages(){
+      let hasText = false;
+      for(let i = 1; i <= doc.numPages; i++){
+        if(gone()) return;
+        const page = await doc.getPage(i);
+        try{
+          const content = await page.getTextContent();
+          if(gone()) return;
+          if(content.items.some(it => it.str && it.str.trim())) hasText = true;
+          yield content.items;
+        }finally{ page.cleanup(); }
+      }
+      if(!hasText) throw Error(L('स्कैन में पढ़ने योग्य लिखावट नहीं मिली।','No readable text in the scanned PDF.'));
     }
     const entryType = (document.getElementById('pdfEntryType')||{}).value || 'sale';
     if(entryType === 'bank'){
-      const bankParsed = pdfParseBankStatement(pages);
+      const bankParsed = await pdfParseBankStatement(readPages()); if(gone()) return;
       const { entries, bankAcc, suspAcc } = pdfBuildBankEntries(bankParsed);
       st.innerHTML = '✅ <b>' + entries.length + '</b> ' + L('एंट्री मिलीं', 'entries found');
       const infoEl = document.getElementById('pdfInfo');
@@ -2396,7 +2436,7 @@ async function handlePdfFile(inp){
     const fillMode = document.getElementById('pdfFillMode').value;
     const qtyMode = document.getElementById('pdfQtyMode').value;
     const withPH = document.getElementById('pdfPlaceholders').checked;
-    const parsed = pdfParseBills(pages);
+    const parsed = await pdfParseBills(readPages()); if(gone()) return;
     const items0 = db.items.length;
     let bills; try{ bills = pdfBuildInvoices(parsed, fillMode, qtyMode, withPH, entryType); }
     finally { window._pdfNewItems = db.items.splice(items0); } /* new items are added only when the bills are saved */
@@ -2577,11 +2617,13 @@ function pdfParseRow(line, cols){
   };
 }
 /* parse all pages into raw bill objects */
-function pdfParseBills(pages){
+async function pdfParseBills(pages){
   const bills = [];
   let pending = null;
-  for(let pi = 0; pi < pages.length; pi++){
-    const lines = pdfTextLines(pages[pi]);
+  let pi = -1;
+  for await(const items of pages){
+    pi++;
+    const lines = pdfTextLines(items);
     const full = lines.map(l=>l.text).join(' ');
     const isCont = /continued\s*from|total\s*b\/f|totals?\s*b\/d/i.test(full);
     const goesOn = /continued\s*on|totals?\s*c\/o/i.test(full);
@@ -2926,7 +2968,7 @@ function pdfSaveBills(){
       const sst = stCode(seller.slice(0,2)) || db.settings.st || '', x = totals({ lines:inv.lines, ch:inv.ch, ro:inv.ro, pos:sst });
       const common = { date:inv.cd, supplier:supName, sid, pno:purNo(), bill:inv.no, sgstin:seller, sst };
       let pt = 0; const put = o => { const rec = Object.assign({ id:'P' + nowId(), iid:null, unit:'pcs', q:0, r:0, gst:0, batch:'', exp:'' }, o, common); db.purchases.push(rec); pt += pAmt(rec); };
-      x.rows.forEach(row => { const l = row.l, it = take(l); if(!it) return; it.stock = (Number(it.stock)||0) + row.q + row.fq; if(row.q > 0) it.buy = row.r;
+      x.rows.forEach(row => { const l = row.l, it = take(l); if(!it) return; it.stock = (Number(it.stock)||0) + row.q + row.fq; if(row.q > 0){ it.openingCost ??= it.buy; it.buy = row.r; }
         put({ iid:it.id, n:it.name, hsn:l.hsn || undefined, unit:l.unit, q:row.q, r:row.r, gst:row.gst, v:Math.round(row.pre*100)/100, fq:row.fq || undefined }); });
       x.chRows.forEach(row => put({ n:row.n, gst:row.gst, v:Math.round(row.pre*100)/100, chg:true }));
       const rest = r2p(r2p(x.total) - pt); if(Math.abs(rest) > 0.004) put({ n:L('राउंड ऑफ़','Round off'), v:rest, ro:true });
@@ -2940,7 +2982,7 @@ function pdfSaveBills(){
         inv.cid = cust.id; inv.cn = cust.name;
       }
       inv.lines.forEach(l => { const it = take(l); if(it) it.stock = (Number(it.stock)||0) - outQ(l); });
-      db.invoices.push(inv);
+      recordSale(inv);
       if(inv.paid) addAutoPayment(inv);
       /* keep our own bill numbers ahead of the imported ones */
       const pf = db.settings.billPrefix || '', m = inv.no.startsWith(pf) && inv.no.slice(pf.length).match(/^(\d+)$/);
@@ -3341,7 +3383,7 @@ async function savePurch(){
   x.rows.forEach((row, i) => {
     const l = row.l, it = itemById(l.iid), q = Number(l.q) || 0, r = Number(l.r) || 0, fq = Number(l.fq) || 0;
     it.stock = (Number(it.stock) || 0) + q + fq;
-    if(q > 0) it.buy = r;
+    if(q > 0){ it.openingCost ??= it.buy; it.buy = r; }
     const rec = Object.assign({ id:'P' + (base + i), iid:it.id, n:it.name, hsn:it.hsn || undefined, unit:it.unit, q, r, gst:Number(l.gst) || 0, v:Math.round(row.pre * 100) / 100,
       fq:fq || undefined, dp:Number(l.dp) || undefined, da:Number(l.da) || undefined, batch:(l.batch || '').trim(), exp:l.exp || '' }, common);
     db.purchases.push(rec); tot += pAmt(rec);
@@ -4108,7 +4150,8 @@ function renderSettings(){
     <button onclick="exportData()">${t('backupDo')}</button>
     <div class="secT">📁 ${t('backupFolderTitle')}</div>
     <p class="hint2">${t('backupHelp')}</p>
-    <p>${backupDir ? t('backupOk').replace('{f}', esc(backupDir.name)) + (lastBackup ? ' · ' + lastBackup : '') : t('backupNone')}</p>
+    <p>${L('फ़ोल्डर का बैकअप बिना पासवर्ड के लिखा जाता है।','Folder backups are stored without a password.')}</p>
+    <p>${backupFailed ? L('बैकअप विफल · ','Backup failed · ') : ''}${backupDir ? t('backupOk').replace('{f}', esc(backupDir.name)) + (lastBackup ? ' · ' + esc(lastBackup) : '') : t('backupNone')}</p>
     <button class="green" onclick="pickBackupFolder()">${t('backupFolder')}</button>
     ${backupDir ? `<button class="light" onclick="grantBackup()">${t('backupGrant')}</button>` : ''}
     <div class="secT">⚙️ ${t('backupModeTitle')}</div>
@@ -4186,8 +4229,10 @@ function importData(input){
         obj = JSON.parse(await decryptBackup(obj, pass));
       }
       if(!obj.settings || !Array.isArray(obj.invoices)) throw new Error();
-      if((db.invoices.length || db.purchases.length || db.items.length) && !confirm(L('अभी का सारा डेटा (' + db.invoices.length + ' बिल) हटकर बैकअप वाला डेटा (' + obj.invoices.length + ' बिल) आ जाएगा। आगे बढ़ें?', 'All current data (' + db.invoices.length + ' bills) will be replaced by the backup (' + obj.invoices.length + ' bills). Continue?'))){ input.value = ''; return; }
-      db = normalize(obj); SAVE_OFF = false; editingNo = null; cur = blankInv(); purchDraft = blankPurch(); saveDraft(); input.value = ''; save(); flushSave(); applyLang(); alert(t('restored')); showTab('list');
+      if(!confirm(L('अभी का सारा डेटा (' + db.invoices.length + ' बिल) हटकर बैकअप वाला डेटा (' + obj.invoices.length + ' बिल) आ जाएगा। आगे बढ़ें?', 'All current data (' + db.invoices.length + ' bills) will be replaced by the backup (' + obj.invoices.length + ' bills). Continue?'))){ input.value = ''; return; }
+      const incoming = normalize(obj);
+      await idbOp('readwrite', st => st.put(JSON.stringify(db), 'before-restore:' + DB_KEY));
+      db = incoming; SAVE_OFF = false; editingNo = null; cur = blankInv(); purchDraft = blankPurch(); saveDraft(); input.value = ''; save(); if(!await flushSave()) return; applyLang(); alert(t('restored')); showTab('list');
     }catch(err){ alert(t('badFile')); }
   };
   r.readAsText(f);
@@ -4583,7 +4628,15 @@ function stockAt(it, upto, initial){
   (db.stockadj || []).forEach(a => { if(a.iid === it.id && after(a.date)) q -= a.q; });
   return q;
 }
-const stockValue = (upto, initial) => db.items.reduce((a, it) => a + stockAt(it, upto, initial) * (Number(it.buy) || 0), 0);
+function stockValue(upto, initial){
+  const costs = new Map();
+  for(const p of db.purchases){
+    if(initial || !p.iid || p.q <= 0 || !p.date || p.date > upto) continue;
+    const old = costs.get(p.iid);
+    if(!old || old.date <= p.date) costs.set(p.iid, p);
+  }
+  return db.items.reduce((a,it) => a + stockAt(it, upto, initial) * (costs.get(it.id)?.r ?? it.openingCost ?? it.buy ?? 0), 0);
+}
 const dayBefore = ymdStr => { const d = new Date(ymdStr + 'T12:00:00'); d.setDate(d.getDate() - 1); return ymd(d); };
 /* Profit & loss for a period; from = '' means from the very start */
 function profitLoss(from, to){
@@ -4654,7 +4707,7 @@ function bsSide(title, side, extra, total, color){
     <div class="bsT"><span>${L('कुल', 'Total')}</span><b>${money(total)}</b></div></div>`;
 }
 function bsBody(){
-  const bs = BSV._bs = balanceSheet(BSV.upto), ok = Math.abs(bs.TL - bs.TA) < 0.5;
+  const bs = BSV._bs = balanceSheet(BSV.upto), ok = r2p(bs.TL) === r2p(bs.TA);
   return `<div class="card">
     <div class="grid2"><div><label>${L('किस तारीख़ तक (As on)', 'As on date')}</label><input type="date" value="${BSV.upto}" onchange="BSV.upto=this.value||today();renderBS()"></div>
       <div style="display:flex;align-items:flex-end"><button class="pdfBtn" style="margin:0" onclick="pdfBS()">📄 ${L('PDF बनाएँ / शेयर', 'Make PDF / share')}</button></div></div>
@@ -5152,7 +5205,7 @@ function stockRows(){
   const fy = rangeOf('fy');
   return db.items.map(it => {
     let soldQ = 0, profit = 0;
-    db.invoices.forEach(i => { if(inRange(i.cd, { f:fy[0], t:fy[1] })) totals(i).rows.forEach(x => { if(x.l.iid === it.id){ soldQ += x.q + x.fq; profit += x.pre - (x.q + x.fq) * (it.buy || 0); } }); });
+    db.invoices.forEach(i => { if(inRange(i.cd, { f:fy[0], t:fy[1] })) totals(i).rows.forEach(x => { if(x.l.iid === it.id){ soldQ += x.q + x.fq; profit += x.pre - (x.q + x.fq) * (x.l.saleCost ?? it.buy ?? 0); } }); });
     const q = Number(it.stock) || 0, low = it.minQty > 0 && q <= it.minQty;
     return { it, q, val:q * (it.buy || 0), soldQ, profit, low, out:q <= 0, margin:it.sale ? ((it.sale - (it.buy || 0)) / it.sale * 100) : 0 };
   });
@@ -5178,7 +5231,7 @@ function renderStockSum(){
   const all = stockRows(), q = (document.getElementById('ss_q') || {}).value || '', grps = [...new Set(db.items.map(i => i.grp).filter(Boolean))].sort();
   const rows = all.filter(r => (SS_F === 'all' || (SS_F === 'low' && r.low) || (SS_F === 'out' && r.out)) && (!SS_G || r.it.grp === SS_G) && (!q || r.it.name.toLowerCase().includes(q.toLowerCase())));
   const ex = expiryRows(), soon = ex.filter(e => e.days <= 60);
-  document.getElementById('stocksumView').innerHTML = viewHead('📊', L('स्टॉक रिपोर्ट', 'Stock Summary'), L('कितना सामान है, उसकी क़ीमत, एक्सपायरी और किस पर कितना मुनाफ़ा', 'Stock, value, expiry and profit per item')) +
+  document.getElementById('stocksumView').innerHTML = viewHead('📊', L('स्टॉक रिपोर्ट', 'Stock Summary'), L('कितना सामान है, उसकी क़ीमत, एक्सपायरी और किस पर कितना मुनाफ़ा', 'Stock, value, expiry and profit per item')) + (db.invoices.some(i => i.lines.some(l => l.estimatedCost)) ? '<p>' + L('पुराने बिलों की लागत अनुमानित है।','Older bills include estimated costs.') + '</p>' : '') +
     tiles([[L('कुल सामान', 'Items'), all.length, '', '📦'], [L('स्टॉक की क़ीमत', 'Stock value'), money(all.reduce((a, r) => a + r.val, 0)), 'blue', '💰'],
       [L('कम स्टॉक', 'Low stock'), all.filter(r => r.low).length, 'red', '⚠️'], [L('60 दिन में एक्सपायरी', 'Expiring in 60 days'), soon.length, soon.length ? 'red' : '', '⏰'],
       [L('इस साल मुनाफ़ा', 'Profit this year'), money(all.reduce((a, r) => a + r.profit, 0)), 'green', '📈']]) + `
@@ -5223,7 +5276,7 @@ function trialBalance(upto){
 }
 function renderTB(){
   if(!TB_UPTO) TB_UPTO = today();
-  const rows = trialBalance(TB_UPTO), dr = rows.filter(r => r.v > 0).reduce((a, r) => a + r.v, 0), cr = rows.filter(r => r.v < 0).reduce((a, r) => a - r.v, 0), ok = Math.abs(dr - cr) < 0.5;
+  const rows = trialBalance(TB_UPTO), dr = rows.filter(r => r.v > 0).reduce((a, r) => a + r.v, 0), cr = rows.filter(r => r.v < 0).reduce((a, r) => a - r.v, 0), ok = r2p(dr) === r2p(cr);
   const groups = [...new Set(rows.map(r => r.group))];
   document.getElementById('tbView').innerHTML = viewHead('🧮', 'Trial Balance', L('हर खाते का Dr / Cr बाक़ी — दोनों का जोड़ बराबर होना चाहिए', 'Dr / Cr balance of every account — both totals must match')) + `
   <div class="card">
@@ -5452,7 +5505,7 @@ function cashFlow(r){
 }
 function renderCflow(){
   if(!CF_R){ const r = rangeOf('month'); CF_R = { f:r[0], t:r[1] }; }
-  const c = cashFlow(CF_R), ok = Math.abs(c.open + c.tin - c.tout - c.close) < 0.5;
+  const c = cashFlow(CF_R), ok = r2p(c.open + c.tin - c.tout) === r2p(c.close);
   document.getElementById('cflowView').innerHTML = viewHead('🌊', L('कैश फ़्लो', 'Cash flow'), L('पैसा कहाँ से आया और कहाँ गया (कैश + बैंक)', 'Where money came from and where it went (cash + bank)')) + `
   <div class="card"><div class="rchips">${[['month', L('यह महीना', 'This month')], ['last', L('पिछला महीना', 'Last month')], ['fy', L('यह साल', 'This year')], ['all', L('पूरा', 'All')]].map(([k, txt]) =>
     `<button class="light sm" onclick="const r=rangeOf('${k}');CF_R={f:r[0],t:r[1]};renderCflow()">${txt}</button>`).join('')}</div><p class="hint2">📅 ${rangeTxt(CF_R)}</p></div>
@@ -6079,7 +6132,7 @@ function checkRecur(){
     inv.cd = ym + '-' + String(r.day).padStart(2, '0'); inv.ts = Date.now(); inv.paid = false; inv.pmode = ''; delete inv.due;
     const c = db.customers.find(x => x.id === inv.cid); if(c && c.cdays){ const d = new Date(inv.cd + 'T12:00:00'); d.setDate(d.getDate() + c.cdays); inv.due = ymd(d); }
     inv.lines.forEach(l => { const it = l.iid && itemById(l.iid); if(it) it.stock = (Number(it.stock) || 0) - outQ(l); });
-    inv.total = totals(inv).total; db.invoices.push(inv); r.last = ym; made++;
+    inv.total = totals(inv).total; recordSale(inv); r.last = ym; made++;
   });
   if(made){ save(); toast('🔁 ' + made + ' ' + L('हर महीने वाला बिल बन गया', 'monthly bill(s) made')); }
 }
@@ -6779,7 +6832,7 @@ function dupOne(k, id, date, opt){
   if(k === 'inv'){ const c = J(o); if(db.settings.billNoMode === 'manual'){ let i = 1; while(db.invoices.some(x => x.no === safeTxt(o.no, 34) + '-' + i)) i++; c.no = safeTxt(o.no, 34) + '-' + i; } else { c.no = billNumber(); db.settings.next++; }
     if(o.due && o.cd){ const x = new Date(date + 'T12:00:00'); x.setDate(x.getDate() + Math.round((new Date(o.due + 'T12:00:00') - new Date(o.cd + 'T12:00:00')) / 864e5)); c.due = ymd(x); }
     c.cd = date; c.ts = nowId(); if(opt.pid && opt.pid !== o.cid){ const p = db.customers.find(x => x.id === opt.pid); Object.assign(c, { cid:p.id, cn:p.name, cp:p.phone || '', cgstin:p.gstin || '', cemail:p.email || '', caddr:p.address || '', cextra:Object.assign({}, p.extra), pos:p.st || stCode((p.gstin || '').slice(0, 2)) || db.settings.st || undefined }); }
-    c.lines.forEach(l => { if(l.iid) mv(l.iid, -outQ(l)); delete l.sn; }); c.total = totals(c).total; c.paid = !!opt.paid; c.pmode = opt.paid || ''; db.invoices.push(c); if(c.paid) addAutoPayment(c); return [k, c.no]; }
+    c.lines.forEach(l => { if(l.iid) mv(l.iid, -outQ(l)); delete l.sn; }); c.total = totals(c).total; c.paid = !!opt.paid; c.pmode = opt.paid || ''; recordSale(c); if(c.paid) addAutoPayment(c); return [k, c.no]; }
   if(k === 'pur'){ const g = db.purchases.filter(p => (p.pno || p.id) === id).map(J), pno = purNo(); db.settings.nextPur++; const s = db.suppliers.find(x => x.id === (opt.pid || o.sid)) || {}; let tot = 0;
     g.forEach(p => { Object.assign(p, { id:'P' + nowId(), pno, date, bill:'', sid:s.id || p.sid, supplier:s.name || p.supplier }); if(s.id && s.id !== o.sid){ p.sgstin = s.gstin || ''; p.sst = s.st || stCode((s.gstin || '').slice(0, 2)) || db.settings.st || ''; } delete p.sn; db.purchases.push(p); if(p.iid) mv(p.iid, p.q + (p.fq || 0)); tot += pAmt(p); });
     if(opt.paid && tot > 0) db.payments.push({ id:'A' + nowId(), ty:'s', pid:g[0].sid, amt:r2p(tot), date, mode:opt.paid, note:t('purchLabel') + ' ' + pno, auto:true, inv:pno }); return [k, pno]; }
@@ -6814,6 +6867,20 @@ function dupUndo(){
 }
 
 (async function boot(){
+if(navigator.locks){
+  const acquired = await new Promise((resolve, reject) => {
+    navigator.locks.request('billeasy-store:' + DB_KEY, {ifAvailable:true}, lock => {
+      resolve(!!lock);
+      if(lock) return new Promise(release => window.addEventListener('pagehide', release, {once:true}));
+    }).catch(reject);
+  });
+  if(!acquired){
+    SAVE_OFF = true;
+    document.body.textContent = 'यह दुकान दूसरे टैब में खुली है। उसे बंद करके यह पन्ना दोबारा खोलें। / Close the other tab and reload this page.';
+    return;
+  }
+  window.addEventListener('pageshow', e => { if(e.persisted) location.reload(); });
+}
 if(NEED_IDB || IDB_BIG){ try{ const str = await idbOp('readonly', st => st.get('db:' + DB_KEY)); if(!str) throw Error('empty');
   const big = JSON.parse(str); if(NEED_IDB || ((big.settings || {}).savedAt || 0) > (db.settings.savedAt || 0)) db = normalize(big); }
   catch(e){ if(NEED_IDB){ SAVE_OFF = true; /* never write an empty book over the real one */

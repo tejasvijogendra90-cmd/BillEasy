@@ -443,7 +443,7 @@ button.up:active,#side .mi.up:active{transform:perspective(500px) translateZ(6px
 @media (prefers-reduced-motion: reduce){
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
 }
-#billRows{overflow-x:auto}#md_yes:disabled,#md_go:disabled,#pdfGo2:disabled,#pdfGo:disabled{opacity:.4}
+#billRows{overflow-x:auto}.liveQ,.liveQ *{animation:none!important;transition:none!important}#md_yes:disabled,#md_go:disabled,#pdfGo2:disabled,#pdfGo:disabled{opacity:.4}
 </style>
 </head>
 <body>
@@ -817,7 +817,7 @@ function normalize(d){
       cgstin:safeStr(inv.cgstin, 20), cemail:safeStr(inv.cemail, 100), caddr:safeStr(inv.caddr, 300), cextra:extra(inv.cextra),
       cd:safeDate(inv.cd), lines:lines.filter(l => l && typeof l === 'object').map(restoredLine),
       paid:!!inv.paid, pmode:safeStr(inv.pmode, 30), total:r2p(safeNum(inv.total)), ts:safeNum(inv.ts) || undefined, gd:inv.gd ? safeId(inv.gd) : undefined, pos:stCode(inv.pos), ...cleanBillExtra(inv) };
-  });
+  }).map(oldReturnDisc);
   /* bills that repeat every month (rent, service charge): a saved bill is copied on the chosen day */
   d.recur = arr(d.recur).slice(0, 200).map(r => ({ id:safeId(r.id) || ('R' + randHex()), no:safeTxt(r.no, 40), day:Math.min(28, Math.max(1, Math.floor(safeNum(r.day)) || 1)),
     last:/^\d{4}-\d{2}$/.test(r.last || '') ? r.last : '', on:r.on !== false })).filter(r => r.no);
@@ -1020,6 +1020,13 @@ function blankItem(){
    split as CGST + SGST (same state) or IGST (other state). Other charges (freight, packing…) are extra lines
    with their own GST. Round off is added last. sub = taxable value, gstAmt = total GST, total = to be paid. */
 function r2p(v){ return Math.round((Number(v) + (v < 0 ? -1e-9 : 1e-9)) * 100) / 100; } /* whole paise */
+/* returns with a discount were worked out differently before. A bill saved by the old rule keeps the amount it was saved (and printed) with, so the books stay right */
+function oldReturnDisc(inv){
+  const N = v => Number(v) || 0; if(!(inv.lines || []).some(l => N(l.q) * N(l.r) < 0)) return inv;
+  const tot = old => { const b = inv.lines.map(l => { const g = N(l.q) * N(l.r), a = Math.abs(g); return { g:N(l.gst), p:g < 0 ? (old ? g - Math.max(g, g * N(l.dp) / 100) : g + Math.min(a, a * N(l.dp) / 100 + N(l.da))) : g - Math.min(g, g * N(l.dp) / 100 + N(l.da)) }; }), p0 = b.reduce((s, x) => s + x.p, 0), bd = old ? (p0 > 0 ? Math.min(p0, p0 * N(inv.bdp) / 100 + N(inv.bda)) : 0) : Math.sign(p0) * Math.min(Math.abs(p0), Math.abs(p0) * N(inv.bdp) / 100 + N(inv.bda)), f = p0 ? (p0 - bd) / p0 : 1, raw = b.reduce((s, x) => s + x.p * f * (1 + x.g / 100), 0) + (inv.ch || []).reduce((s, c) => s + N(c.a) * (1 + N(c.gst) / 100), 0); return { p0, t:inv.ro ? Math.round(raw) : r2p(raw) }; };
+  const n = tot(false), o = tot(true); if(Math.abs(inv.total - n.t) < 0.011 || Math.abs(inv.total - o.t) > 0.011) return inv;
+  inv.lines.forEach(l => { if(N(l.q) * N(l.r) < 0) delete l.da; }); if(o.p0 <= 0){ delete inv.bdp; delete inv.bda; } return inv;
+}
 function totals(inv){
   const inter = isInter(inv.pos), N = v => Number(v) || 0;
   const base = (inv.lines || []).map(l => {
@@ -2076,13 +2083,14 @@ function renderList(){
   </div>`;
   renderBillRows();
 }
+let billMax = 150, billQ = ''; /* a long list is drawn in parts, so the screen stays quick */
 function renderBillRows(){
   const el = document.getElementById('billRows'); if(!el) return;
-  const q = document.getElementById('billSearch').value.trim().toLowerCase();
+  const q = document.getElementById('billSearch').value.trim().toLowerCase(); if(q !== billQ){ billQ = q; billMax = 150; }
   const d = digits(q);
   const list = [...db.invoices].reverse().filter(i => !q || i.no.toLowerCase().includes(q) ||
     i.cn.toLowerCase().includes(q) || (d && digits(i.cp).includes(d)));
-  el.innerHTML = !db.invoices.length ? `<p>${t('empty')}</p>` : `<table>${list.map(i => `
+  el.innerHTML = !db.invoices.length ? `<p>${t('empty')}</p>` : `<table>${list.slice(0, billMax).map(i => `
     <tr>
       <td>${i.no}</td><td>${esc(i.cn)}</td><td>${fmtDate(i.cd)}${i.ts ? `<br><small style="color:#6b7a90">${fmtTime(i.ts)}</small>` : ''}</td><td>${money(i.total)}</td>
       <td class="${i.paid?'paid':'due'}">${i.paid?t('paid'):t('unpaid')}</td>
@@ -2093,7 +2101,7 @@ function renderBillRows(){
         ${dupBtn('inv', i.no)}
         <button class="red sm" onclick="delInv('${i.no}')">${t('del')}</button>
       </td>
-    </tr>`).join('')}</table>`;
+    </tr>`).join('')}</table>` + (list.length > billMax ? `<button class="light" style="width:100%" onclick="billMax+=300;renderBillRows()">${L('और दिखाएँ', 'Show more')} (${list.length - billMax})</button>` : '');
 }
 
 /* open a bill for changes by typing its number (INV-0007, inv-7 and 7 all find INV-0007) */
@@ -7015,7 +7023,7 @@ function editPurch(key){
   if(goods.some(p => !itemById(p.iid))){ alert(L('इस ख़रीद का कोई सामान अब सूची में नहीं है, इसलिए यह नहीं बदलेगी।', 'An item of this purchase is no longer in the list, so it cannot be changed.')); return; }
   const ap = db.payments.find(x => x.auto && x.ty === 's' && (x.inv === key || g.some(p => p.id === x.inv)));
   purchDraft = Object.assign(blankPurch(), { edit:key, supplier:p0.supplier, sgstin:p0.sgstin || '', sst:p0.sst || '', bill:p0.bill || '', date:p0.date, gd:p0.gd, paid:!!ap, pmode:ap ? ap.mode : '', ro:g.some(p => p.ro) && Math.abs(sumBy(g, pAmt) - Math.round(sumBy(g, pAmt))) < 0.005,
-    lines:goods.map(p => { const gross = p.q * p.r, d0 = r2p(gross - pVal(p)), keep = Math.abs(r2p(Math.max(0, gross) * (p.dp || 0) / 100 + (p.da || 0)) - d0) < 0.011; return { iid:p.iid, n:p.n, unit:p.unit, q:p.q, r:p.r, gst:p.gst, fq:p.fq, dp:keep ? p.dp : undefined, da:keep ? p.da : (d0 > 0 ? d0 : undefined), batch:p.batch || '', exp:p.exp || '' }; }),
+    lines:goods.map(p => { const gross = p.q * p.r, d0 = r2p(gross - pVal(p)), keep = Math.abs(Math.sign(gross) * r2p(Math.min(Math.abs(gross), Math.abs(gross) * (p.dp || 0) / 100 + (p.da || 0))) - d0) < 0.011; return { iid:p.iid, n:p.n, unit:p.unit, q:p.q, r:p.r, gst:p.gst, fq:p.fq, dp:keep ? p.dp : undefined, da:keep ? p.da : (d0 * Math.sign(gross) > 0 ? Math.abs(d0) : undefined), batch:p.batch || '', exp:p.exp || '' }; }),
     ch:g.filter(p => p.chg).map(p => ({ n:p.n, a:pVal(p), gst:p.gst })) });
   LIST.purch = false; showTab('purch');
 }
@@ -7094,7 +7102,7 @@ function goneOpen(){
   const g = goneNos();
   openWin(`<h3>🔢 ${L('हटाया / छूटा नंबर दोबारा डालें', 'Use a deleted / missing number')}</h3><p class="hint2">${L('यहाँ चुना नंबर इसी नए बिल को मिलेगा और बिल सूची में अपनी सही जगह चला जाएगा। आगे की अपने-आप वाली गिनती नहीं बदलेगी।', 'The number chosen here goes to this new bill, and the bill takes its own place in the list. The automatic numbering does not change.')}</p>
     <label>${t('billNo')}</label><div style="display:flex;gap:8px"><input id="goneIn" value="${esc(cur.no || '')}" placeholder="${esc(g[0] ? g[0].no : autoNo())}" style="flex:1" onkeydown="if(event.key==='Enter')gonePick(this.value)"><button class="green" style="margin:0" onclick="gonePick(document.getElementById('goneIn').value)">✓</button></div>
-    ${g.length ? `<p><b>${L('ख़ाली नंबर', 'Free numbers')}: ${g.length}</b></p><div style="max-height:46vh;overflow:auto">${g.slice(0, 400).map(x => `<button class="light" style="display:block;width:100%;text-align:left;margin:4px 0" onclick="gonePick('${esc(x.no)}')"><b>${esc(x.no)}</b>${x.cn ? ` · ${esc(x.cn)} · ${fmtDate(x.cd)} · ${money(x.total)}` : ''}</button>`).join('')}</div>` : `<p class="hint2">${L('अभी कोई नंबर ख़ाली नहीं है। फिर भी ऊपर अपना नंबर लिख सकते हैं।', 'No number is free now. You may still type one above.')}</p>`}
+    ${g.length ? `<p><b>${L('ख़ाली नंबर', 'Open numbers')}: ${g.length}</b></p><div style="max-height:46vh;overflow:auto">${g.slice(0, 400).map(x => `<button class="light" style="display:block;width:100%;text-align:left;margin:4px 0" onclick="gonePick('${esc(x.no)}')"><b>${esc(x.no)}</b>${x.cn ? ` · ${esc(x.cn)} · ${fmtDate(x.cd)} · ${money(x.total)}` : ''}</button>`).join('')}</div>` : `<p class="hint2">${L('अभी कोई नंबर ख़ाली नहीं है। फिर भी ऊपर अपना नंबर लिख सकते हैं।', 'No number is open now. You may still type one above.')}</p>`}
     <div style="margin-top:10px">${cur.no ? `<button class="light" onclick="cur.no=undefined;afterClose(()=>{renderNew();saveDraft()})">${L('अपने-आप वाला नंबर लगाएँ', 'Use the automatic number')}</button>` : ''}<button class="gray" onclick="closePreview()">${t('close')}</button></div>`);
 }
 function gonePick(v){
@@ -7365,7 +7373,49 @@ async function activateLic(){
 }
 applyDesign();
 checkLicense();
-if('serviceWorker' in navigator){ navigator.serviceWorker.register('sw.js').catch(() => {}); }
+/* the stock report adds up the bills once, not once for every item, so it opens at once with thousands of items */
+stockRows = function(){
+  const fy = rangeOf('fy'), sold = new Map();
+  db.invoices.forEach(i => { if(inRange(i.cd, { f:fy[0], t:fy[1] })) totals(i).rows.forEach(x => { if(!x.l.iid) return; let a = sold.get(x.l.iid); if(!a) sold.set(x.l.iid, a = []); a.push(x); }); });
+  return db.items.map(it => {
+    let soldQ = 0, profit = 0; (sold.get(it.id) || []).forEach(x => { soldQ += x.q + x.fq; profit += x.pre - (x.q + x.fq) * (x.l.saleCost ?? it.buy ?? 0); });
+    const q = Number(it.stock) || 0, low = it.minQty > 0 && q <= it.minQty;
+    return { it, q, val:q * (it.buy || 0), soldQ, profit, low, out:q <= 0, margin:it.sale ? ((it.sale - (it.buy || 0)) / it.sale * 100) : 0 };
+  });
+};
+/* ===== Every screen stays up to date by itself: after any change the open screen is drawn again at once, no refresh. What the person is typing is never touched. ===== */
+const LIVE = { t:0, down:false, ms:0, day:today(), seen:0 };
+const LIVE_SKIP = ['barcode', 'share', 'help', 'videos', 'data']; /* made files and pictures stay on these */
+const liveCtl = v => [...v.querySelectorAll('input,select,textarea')].filter(e => !['file', 'hidden', 'button'].includes(e.type) && !e.hidden);
+const liveFind = e => e.type === 'search' || /search|srch|find|_q$/i.test(e.id || '') || /🔍|खोज|search/i.test(e.placeholder || '');
+/* a box is 'being filled' when the person has changed it since it was drawn */
+const LIVE_V = new WeakMap(), liveVal = e => e.type === 'checkbox' || e.type === 'radio' ? e.checked : e.value;
+const LIVE_P = new WeakSet(); document.addEventListener('focusin', e => { if(/INPUT|SELECT|TEXTAREA/.test(e.target.tagName) && !LIVE_V.has(e.target)) LIVE_V.set(e.target, liveVal(e.target)); }, true);
+['input', 'change'].forEach(n => document.addEventListener(n, e => { if(/INPUT|SELECT|TEXTAREA/.test(e.target.tagName || '')) LIVE_P.add(e.target); }, true));
+function liveDirty(e){ return LIVE_P.has(e) && (!LIVE_V.has(e) || LIVE_V.get(e) !== liveVal(e)); }
+function liveKeys(v){ const n = {}; return liveCtl(v).map(e => { const k = e.id ? '#' + e.id : [e.tagName, e.name, e.placeholder, e.type].join('|'); n[k] = (n[k] || 0) + 1; return [k + '~' + n[k], e]; }); }
+/* a bill, a purchase and the counter keep what is typed in memory, so they can be drawn again safely */
+const liveHeld = () => tab === 'new' || tab === 'pos' || (tab === 'purch' && !LIST.purch);
+function liveSoon(ms){ clearTimeout(LIVE.t); LIVE.t = setTimeout(liveDraw, Math.max(ms || 60, Math.min(4000, LIVE.ms * 2))); }
+function liveDraw(){
+  const v = document.getElementById(tab + 'View'), a = document.activeElement; if(!v || document.hidden || LIVE_SKIP.includes(tab)) return;
+  if(LIVE.down || window._quietSave || SAVING || v.querySelector('video')){ liveSoon(250); return; }
+  if(a && v.contains(a) && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && !['checkbox', 'radio', 'button'].includes(a.type)){ liveSoon(600); return; } /* never under the fingers of someone who is typing */
+  const keys = liveKeys(v), typed = keys.filter(([, e]) => liveDirty(e)), held = liveHeld();
+  if(!held && !LIST[tab] && typed.some(([, e]) => !liveFind(e))){ liveSoon(800); return; } /* a half-filled form waits until it is saved or empty */
+  const y = scrollY, scr = [...v.querySelectorAll('*')].map((e, i) => e.scrollTop || e.scrollLeft ? [i, e.scrollTop, e.scrollLeft] : 0).filter(Boolean), open = [...v.querySelectorAll('details')].map(d => d.open), val = held ? [] : typed.map(([k, e]) => [k, e.value]), t0 = performance.now();
+  try{
+    v.classList.add('liveQ'); showTab(tab, true);
+    const now = liveKeys(v); val.forEach(([k, z]) => { const f = now.find(q => q[0] === k); if(f && liveFind(f[1])){ f[1].value = z; f[1].dispatchEvent(new Event('input', { bubbles:true })); } });
+    const D = [...v.querySelectorAll('details')]; if(D.length === open.length) D.forEach((d, i) => { if(d.open !== open[i]) d.open = open[i]; });
+    const all = v.querySelectorAll('*'); scr.forEach(([i, p, l]) => { if(all[i]){ all[i].scrollTop = p; all[i].scrollLeft = l; } }); if(scrollY !== y) scrollTo(0, y);
+  } finally { LIVE.ms = performance.now() - t0; if(LIVE.ms < 80) LIVE.ms = 0; LIVE.seen = Date.now(); setTimeout(() => v.classList.remove('liveQ'), 60); }
+}
+{ const o = save; save = function(){ const r = o.apply(this, arguments); liveSoon(); return r; }; }
+addEventListener('pointerdown', () => { LIVE.down = true; }, true); ['pointerup', 'pointercancel', 'blur'].forEach(n => addEventListener(n, () => setTimeout(() => { LIVE.down = false; }, 40), true));
+/* the app comes back on screen, or the date changes while it is open */
+function liveDay(){ const d = today(), o = LIVE.day; if(d === o) return; LIVE.day = d; if(!editingNo && !cur.lines.length && cur.cd === o) cur.cd = d; if(purchDraft && !purchDraft.edit && !(purchDraft.lines || []).length && purchDraft.date === o) purchDraft.date = d; liveSoon(); }
+setInterval(liveDay, 15000); document.addEventListener('visibilitychange', () => { if(!document.hidden){ liveDay(); liveSoon(150); } });if('serviceWorker' in navigator){ navigator.serviceWorker.register('sw.js').catch(() => {}); }
 </script>
 </body>
 </html>

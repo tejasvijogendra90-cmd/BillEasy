@@ -1,4 +1,4 @@
-const CACHE = 'billeasy-v15';
+const CACHE = 'billeasy-v16';
 const FILES = ['./', './index.html', './qrcode.js', './xlsx.full.min.js', './manifest.json', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', e => {
   /* the PDF reader and guide files are kept too, but the app still installs if they are missing */

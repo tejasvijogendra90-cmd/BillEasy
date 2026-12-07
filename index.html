@@ -862,19 +862,8 @@ function L(hi, en){ return db.settings.lang === 'hi' ? hi : en; }
 /* ---------- Video tutorials (Tejo Labs YouTube). Kept hidden until the videos are public: set SHOW_VIDEOS = true ---------- */
 const SHOW_VIDEOS = false || (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) && /videos/.test(location.search)); /* preview on own computer only: ?videos */
 const VIDEOS = [
-  { id:'NeiApAxSb3Y', t:0,   hi:'पूरा ट्यूटोरियल: शुरू से आख़िर तक', en:'Full tutorial: start to finish' },
-  { id:'NeiApAxSb3Y', t:79,  hi:'दुकान की जानकारी (सेटिंग्स)', en:'Shop details (Settings)' },
-  { id:'NeiApAxSb3Y', t:202, hi:'सामान जोड़ें', en:'Add items' },
-  { id:'NeiApAxSb3Y', t:265, hi:'Excel से एक साथ सामान', en:'Import items from Excel' },
-  { id:'NeiApAxSb3Y', t:292, hi:'सामान की सूची और स्टॉक', en:'Item list and stock' },
-  { id:'NeiApAxSb3Y', t:334, hi:'नया बिल बनाएँ (UPI QR के साथ)', en:'Make a new bill (with UPI QR)' },
-  { id:'NeiApAxSb3Y', t:437, hi:'सभी बिल', en:'All bills' },
-  { id:'NeiApAxSb3Y', t:475, hi:'माल की खरीद', en:'Purchases' },
-  { id:'NeiApAxSb3Y', t:504, hi:'उधार का हिसाब', en:'Credit ledger' },
-  { id:'NeiApAxSb3Y', t:534, hi:'ग्राहक', en:'Customers' },
-  { id:'NeiApAxSb3Y', t:553, hi:'बैकअप', en:'Backup' },
-  { id:'NeiApAxSb3Y', t:580, hi:'PIN लॉक', en:'PIN lock' },
-  { id:'JPxgRIj-i30', t:0, short:true, hi:'1 मिनट में बिल (Shorts)', en:'A bill in 1 minute (Shorts)' },
+  { id:'JM4VShOyWBU', t:0, hi:'TEJBILLING परिचय (हिन्दी आवाज़)', en:'TEJBILLING introduction (Hindi voice)' },
+  { id:'ZKKqWG4xtLA', t:0, hi:'TEJBILLING परिचय (English आवाज़)', en:'TEJBILLING introduction (English voice)' },
 ];
 /* Saving is batched: many quick changes are written once, a moment later, so the app never stutters.
    Data goes to quick storage and is also copied to the large IndexedDB store (hundreds of MB). */
